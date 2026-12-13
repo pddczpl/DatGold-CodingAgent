@@ -36,6 +36,7 @@ import { GENESIS, LEDGER_VERSION, ProofLedger, treeRef, verifyChain } from '../l
 import { PREDICATE_TYPE, STATEMENT_TYPE, canonicalJson, validateStatement } from '../lib/proof/pack.mjs';
 import { compileSchema } from '../lib/proof/schema-validate.mjs';
 import { TRUST_FILE, TRUST_STORE_VERSION, createTrustStore } from '../lib/proof/trust-store.mjs';
+import { RUNNING } from './support/running-version.mjs';
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const HUB_DIR = path.resolve(TESTS_DIR, '..');
@@ -51,28 +52,6 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 function signedLedgerLine(bodyObj) {
   const raw = JSON.stringify(bodyObj);
   return `${raw.slice(0, -1)},"hash":"${sha256(Buffer.from(raw, 'utf8'))}"}\n`;
-}
-
-function validPackBytes({ format = PACK_FILE_FORMAT, statement = null } = {}) {
-  const diff = Buffer.from('', 'utf8');
-  const ledger = Buffer.from('', 'utf8');
-  const diffFile = { sha256: sha256(diff), bytes: 0, base64: '' };
-  const ledgerFile = { sha256: sha256(ledger), bytes: 0, base64: '' };
-  const stmt = statement ?? {
-    _type: STATEMENT_TYPE,
-    subject: [
-      { name: 'workspace-before', digest: { gitTree: '0'.repeat(40) } },
-      { name: 'workspace-after', digest: { gitTree: '0'.repeat(40) } },
-      { name: 'workspace-diff', digest: { sha256: diffFile.sha256 } },
-    ],
-    predicateType: PREDICATE_TYPE,
-    predicate: {},
-  };
-  const digest = sha256(Buffer.from(canonicalJson(stmt), 'utf8'));
-  return Buffer.from(
-    `${canonicalJson({ format, statement: stmt, statementDigest: digest, files: { 'change.diff': diffFile, 'ledger.jsonl': ledgerFile } })}\n`,
-    'utf8'
-  );
 }
 
 const tmpDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'datgold-proof-migration-')));
@@ -98,9 +77,17 @@ try {
     assert.equal(byId.cliOutput.version, CLI_FORMAT);
 
     const migrationDoc = await fs.readFile(path.join(REPO_ROOT, 'docs', 'PROOF-MIGRATION.md'), 'utf8');
+    const documentedVersions = new Map([...migrationDoc.matchAll(/^\| `(\w+)` \| ([^|]+)\|/gm)]
+      .map(([, id, cell]) => [id, [...cell.matchAll(/`([^`]+)`/g)].map(([, version]) => version)]));
+    assert.equal(documentedVersions.size, summary.count, 'the guide lists each format once');
     for (const item of PROOF_FORMAT_INVENTORY) {
       assert.equal(item.failClosed, true, `${item.id} must be failClosed`);
-      assert.ok(migrationDoc.includes(`\`${item.id}\``), `docs/PROOF-MIGRATION.md missing format id ${item.id}`);
+      const versions = documentedVersions.get(item.id);
+      assert.ok(versions, `the guide is missing the ${item.id} row`);
+      const expected = [String(item.version)];
+      if (item.diffFormat) expected.push(item.diffFormat);
+      if (item.predicateType) expected.push(path.posix.basename(new URL(item.predicateType).pathname));
+      for (const value of expected) assert.ok(versions.includes(value), `the ${item.id} row is missing version ${value}`);
     }
   });
 
@@ -179,12 +166,13 @@ try {
     }
   });
 
-  await runCheck('acceptance YAML refuses missing version and non-1 versions (0, 2, "1", 1.5, true)', async () => {
+  await runCheck('acceptance YAML accepts the current plain version and refuses missing or unsupported versions', async () => {
     const noVer = 'criteria:\n  - id: ok\n    text: pass\n    checks:\n      - run: npm test\n';
     assert.throws(() => parseAcceptance(noVer), (err) => err instanceof AcceptanceError && err.reason === 'missing_version');
+    assert.equal(parseAcceptance(`version: ${ACCEPTANCE_VERSION}\n${noVer}`).version, ACCEPTANCE_VERSION);
 
-    for (const bad of ['0', '2', '"1"', '1.5', 'true']) {
-      const yml = `version: ${bad}\ncriteria:\n  - id: ok\n    text: pass\n    checks:\n      - run: npm test\n`;
+    for (const bad of ['0', String(ACCEPTANCE_VERSION + 1), JSON.stringify(String(ACCEPTANCE_VERSION)), String(ACCEPTANCE_VERSION + 0.5), 'true']) {
+      const yml = `version: ${bad}\n${noVer}`;
       assert.throws(() => parseAcceptance(yml), (err) => err instanceof AcceptanceError && err.reason === 'unsupported_version', `expected unsupported_version for ${bad}`);
     }
   });
@@ -192,8 +180,9 @@ try {
   await runCheck('trust store fails closed on wrong versions/keys, enforces raw bytes (no LF/CRLF/BOM normalization), and rotates corrupt files on trust()', async () => {
     const trustHub = path.join(tmpDir, 'trust-hub');
     const store = createTrustStore(trustHub);
-    const lfBytes = Buffer.from('version: 1\ncriteria:\n  - id: c1\n    text: pass\n    checks:\n      - run: npm test\n', 'utf8');
-    const crlfBytes = Buffer.from('version: 1\r\ncriteria:\r\n  - id: c1\r\n    text: pass\r\n    checks:\r\n      - run: npm test\r\n', 'utf8');
+    const acceptance = `version: ${ACCEPTANCE_VERSION}\ncriteria:\n  - id: c1\n    text: pass\n    checks:\n      - run: npm test\n`;
+    const lfBytes = Buffer.from(acceptance, 'utf8');
+    const crlfBytes = Buffer.from(acceptance.replaceAll('\n', '\r\n'), 'utf8');
     const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), lfBytes]);
     const lfSha = acceptanceSha256(lfBytes);
     const crlfSha = acceptanceSha256(crlfBytes);
@@ -205,8 +194,8 @@ try {
     await fs.mkdir(path.dirname(store.file), { recursive: true });
     for (const badStore of [
       JSON.stringify({ version: 0, trusted: { [lfSha]: { approvedBy: 'owner', at: '2026-12-13T00:00:00.000Z' } } }),
-      JSON.stringify({ version: 2, trusted: { [lfSha]: { approvedBy: 'owner', at: '2026-12-13T00:00:00.000Z' } } }),
-      JSON.stringify({ version: 1, trusted: { [lfSha]: { approvedBy: 'owner', at: '2026-12-13T00:00:00.000Z' } }, extra: true }),
+      JSON.stringify({ version: TRUST_STORE_VERSION + 1, trusted: { [lfSha]: { approvedBy: 'owner', at: '2026-12-13T00:00:00.000Z' } } }),
+      JSON.stringify({ version: TRUST_STORE_VERSION, trusted: { [lfSha]: { approvedBy: 'owner', at: '2026-12-13T00:00:00.000Z' } }, extra: true }),
       '{not-json',
     ]) {
       await fs.writeFile(store.file, badStore, 'utf8');
@@ -214,12 +203,13 @@ try {
       assert.deepEqual(await store.list(), []);
     }
 
-    // Explicit trust() over corrupt v2 moves it aside without auto-trusting previous entries
-    await fs.writeFile(store.file, JSON.stringify({ version: 2, trusted: { [crlfSha]: { approvedBy: 'old', at: '2026-12-13T00:00:00.000Z' } } }), 'utf8');
+    // Explicit trust() over a future store moves it aside without trusting its earlier entries.
+    await fs.writeFile(store.file, JSON.stringify({ version: TRUST_STORE_VERSION + 1, trusted: { [crlfSha]: { approvedBy: 'old', at: '2026-12-13T00:00:00.000Z' } } }), 'utf8');
     await store.trust(lfSha, { approvedBy: 'owner', at: '2026-12-13T01:00:00.000Z' });
     const dirFiles = await fs.readdir(path.dirname(store.file));
     assert.ok(dirFiles.some((f) => f.startsWith('trusted-acceptance.corrupt-')), 'expected corrupt store backup');
     assert.equal(await store.isTrusted(lfSha), true);
+    assert.equal(JSON.parse(await fs.readFile(store.file, 'utf8')).version, TRUST_STORE_VERSION);
     assert.equal(await store.isTrusted(crlfSha), false, 'must not normalize LF <-> CRLF or preserve untrusted digest');
     assert.equal(await store.isTrusted(bomSha), false, 'must not normalize BOM');
   });
@@ -303,24 +293,27 @@ try {
   await runCheck('packFile schema, in-toto statement, and CLI output schema reject future versions', async () => {
     const packEnvelopeValidator = compileSchema(PACK_FILE_SCHEMA);
     const cliEnvelopeValidator = compileSchema(CLI_OUTPUT_SCHEMA);
+    const { pack, statement } = readPackFile(await fs.readFile(path.join(TESTS_DIR, 'fixtures', 'proof-reproduce', 'win32.pack.json')));
+    const versionOnly = (errors, field) => errors.length === 1
+      && errors[0].path === field && errors[0].keyword === 'const';
+    const read = (value) => readPackFile(Buffer.from(canonicalJson(value), 'utf8'));
+    assert.equal(packEnvelopeValidator.validate(pack).valid, true);
+    assert.equal(validateStatement(statement).valid, true);
 
-    const futurePackBytes = validPackBytes({ format: 'chatmcp.proof-pack/2' });
-    assert.throws(() => readPackFile(futurePackBytes), (err) => err?.code === 'pack_invalid');
-    assert.equal(packEnvelopeValidator.validate({
-      format: 'chatmcp.proof-pack/2',
-      statement: {},
-      statementDigest: '0'.repeat(64),
-      files: {
-        'change.diff': { sha256: sha256(''), bytes: 0, base64: '' },
-        'ledger.jsonl': { sha256: sha256(''), bytes: 0, base64: '' },
-      },
-    }).valid, false);
+    const futurePack = { ...pack, format: `${PACK_FILE_FORMAT}-future` };
+    assert.ok(versionOnly(packEnvelopeValidator.validate(futurePack).errors, '/format'));
+    assert.throws(() => read(futurePack), (err) => err?.code === 'pack_invalid'
+      && err.detail?.part === 'pack' && versionOnly(err.detail.errors, '/format'));
+    for (const field of ['_type', 'predicateType']) {
+      const futureStatement = { ...statement, [field]: `${statement[field]}-future` };
+      const candidate = { ...pack, statement: futureStatement, statementDigest: sha256(canonicalJson(futureStatement)) };
+      assert.ok(versionOnly(validateStatement(futureStatement).errors, `/${field}`));
+      assert.throws(() => read(candidate), (err) => err?.code === 'pack_invalid'
+        && err.detail?.part === 'statement' && versionOnly(err.detail.errors, `/${field}`));
+    }
 
-    assert.equal(validateStatement({ _type: 'https://in-toto.io/Statement/v2', subject: [], predicateType: PREDICATE_TYPE, predicate: {} }).valid, false);
-    assert.equal(validateStatement({ _type: STATEMENT_TYPE, subject: [], predicateType: 'https://example.invalid/agent-change-v0.2.md', predicate: {} }).valid, false);
-
-    assert.equal(cliEnvelopeValidator.validate({
-      format: 'chatmcp.verify-cli/2',
+    const cliReply = {
+      format: CLI_FORMAT,
       command: 'version',
       exitCode: 0,
       outcome: 'pass',
@@ -328,9 +321,11 @@ try {
       message: 'ok',
       lang: 'en',
       workspace: null,
-      data: { version: '3.12.0' },
+      data: { version: RUNNING },
       detail: null,
-    }).valid, false);
+    };
+    assert.equal(cliEnvelopeValidator.validate(cliReply).valid, true);
+    assert.ok(versionOnly(cliEnvelopeValidator.validate({ ...cliReply, format: `${CLI_FORMAT}-future` }).errors, '/format'));
   });
 
   console.log('PASS: 9 Proof-of-Done migration & fail-closed checks');

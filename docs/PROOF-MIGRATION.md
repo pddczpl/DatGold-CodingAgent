@@ -2,7 +2,7 @@
 
 DatGold version-tags every persistent Proof-of-Done record, hash chain, acceptance contract, CLI session, and proof pack. Every reader enforces its expected version strictly and **fails closed** whenever a version or format identifier is missing, malformed, older than supported (`v1` where removed), or from a newer/unknown schema version.
 
-Canonical constants are aggregated in `DATGOLD-HUB/lib/proof/format-inventory.mjs` (`PROOF_FORMAT_INVENTORY`) so every parser, doc, and verification test shares one source of truth.
+The readers and writers use version constants from their owning modules. `DATGOLD-HUB/lib/proof/format-inventory.mjs` imports those constants, and the migration suite checks them against this table.
 
 ---
 
@@ -17,7 +17,7 @@ Canonical constants are aggregated in `DATGOLD-HUB/lib/proof/format-inventory.mj
 | `baseline` | `chatmcp.proof-baseline/1` / `chatmcp.proof-baseline-diff/1` | `proof/baselines/<workspaceKey>/<id>.json` | `lib/proof/baseline.mjs#loadBaseline` | Requires valid `recordSha256` trailer and exact `format`; mismatch fails closed with `baseline_bad_record` |
 | `cliSession` | `chatmcp.verify-session/1` (`SESSION_FORMAT`) | `proof/cli/<workspaceKey>/session.json` | `lib/proof/cli/session.mjs#loadSession` | Both `session.json` and ledger `task_start.record.format` must match exactly; else `session_broken` (exit 3) |
 | `packFile` | `chatmcp.proof-pack/1` (`PACK_FILE_FORMAT`) | `<taskId>.pack.json` | `lib/proof/cli/check.mjs#readPackFile` | Canonical RFC 8785 JSON validated against `PACK_FILE_SCHEMA`; mismatch -> `pack_invalid` / `pack_unreadable` |
-| `statement` | `https://in-toto.io/Statement/v1` + `agent-change` `v0.1` (`PREDICATE_TYPE`) | `<taskId>.statement.json` | `lib/proof/pack.mjs#validateStatement` | `_type` and `predicateType` pinned via AJV schema ([agent-change-v0.1.md](spec/agent-change-v0.1.md)); other versions fail closed |
+| `statement` | `https://in-toto.io/Statement/v1` + [`agent-change-v0.1.md`](spec/agent-change-v0.1.md) (`PREDICATE_TYPE`) | `<taskId>.statement.json` | `lib/proof/pack.mjs#validateStatement` | `_type` and `predicateType` must match the schema exactly; other versions fail closed |
 | `cliOutput` | `chatmcp.verify-cli/1` (`CLI_FORMAT`) | `stdout` (`--json`) | `lib/proof/cli/schema.mjs#CLI_OUTPUT_SCHEMA` | Schema enforces exact `format` string across every CLI JSON envelope |
 
 ---
@@ -43,7 +43,7 @@ Neither `.chatmcp/acceptance.yml` parsing nor trust lookup (`trust-store.mjs`) n
 
 - `acceptanceSha256(bytes)` hashes the **exact raw byte sequence** on disk.
 - A file trusted with LF bytes is **not** trusted if rewritten with CRLF bytes, even though YAML semantics match.
-- Migrating or re-formatting `.chatmcp/acceptance.yml` across OS line endings never auto-trusts the new bytes; the owner must explicitly inspect and run `chatmcp verify trust` (or approve in the Proof tab) again.
+- After reformatting `.chatmcp/acceptance.yml`, review the new bytes and confirm the digest with `chatmcp verify trust --sha256 <digest>` or approve the file in the Proof tab.
 
 ---
 

@@ -88,7 +88,7 @@
     {
       "name": "PA-any-version",
       "what": "any version number is accepted",
-      "patches": [{ "file": "lib/proof/acceptance.mjs", "old": "version.value !== 1 || version.style !== 'plain'", "new": "typeof version.value !== 'number'" }]
+      "patches": [{ "file": "lib/proof/acceptance.mjs", "old": "version.value !== ACCEPTANCE_VERSION || version.style !== 'plain'", "new": "typeof version.value !== 'number'" }]
     },
     {
       "name": "PA-empty-criteria-allowed",
@@ -183,7 +183,7 @@
     {
       "name": "PA-propose-throws",
       "what": "a discovered check that the reader refuses makes proposeAcceptance throw",
-      "patches": [{ "file": "lib/proof/acceptance.mjs", "old": "    try { parseAcceptance(['version: 1', 'criteria:', '  - id: probe', ...criterion, ''].join('\\n')); } catch (error) {", "new": "    if (false) { const error = null;" }]
+      "patches": [{ "file": "lib/proof/acceptance.mjs", "old": "    try { parseAcceptance([VERSION_LINE, 'criteria:', '  - id: probe', ...criterion, ''].join('\\n')); } catch (error) {", "new": "    if (false) { const error = null;" }]
     },
     {
       "name": "PA-propose-skip-unreported",
@@ -218,7 +218,7 @@
     {
       "name": "TS-version-ignored",
       "what": "the version of the store is not checked",
-      "patches": [{ "file": "lib/proof/trust-store.mjs", "old": "data.version !== 1 || ", "new": "" }]
+      "patches": [{ "file": "lib/proof/trust-store.mjs", "old": "data.version !== TRUST_STORE_VERSION || ", "new": "" }]
     },
     {
       "name": "TS-extra-keys-allowed",
