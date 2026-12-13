@@ -507,7 +507,11 @@ function paginate(items, args, selector = (item) => JSON.stringify(item)) {
   return { total: items.length, matched: filtered.length, offset: args.offset, limit: args.limit, nextOffset: args.offset + args.limit < filtered.length ? args.offset + args.limit : null, items: filtered.slice(args.offset, args.offset + args.limit) };
 }
 function abortable(promise, signal) {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    // The caller may already have started the operation.
+    Promise.resolve(promise).catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise((resolve, reject) => {
     const abort = () => { signal.removeEventListener('abort', abort); reject(signal.reason); };
     signal.addEventListener('abort', abort, { once: true });
@@ -1796,6 +1800,8 @@ export class AgentRunner {
               : 'Không có ranh giới an toàn để compact; không xóa tool receipts hoặc hình ảnh mới nhất.',
             {},{stats:step.stats,policySource:policy.source,calibration:calibrationTelemetry});
         }
+        // Writing compaction events yields to a stop request before the next model call.
+        this.#check(context);
         // A known capacity is a hard envelope: do not erase the newest
         // tool result or silently replay a mutation to fit a model request.
         if (prepared.overLimit)
