@@ -23,6 +23,12 @@ const ciText = readNormalized(path.join(REPO_ROOT, '.github', 'workflows', 'ci.y
 const releaseText = readNormalized(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'));
 const quickstartText = readNormalized(path.join(REPO_ROOT, 'docs', 'PROOF-OF-DONE.md'));
 
+function workflowJob(text, name) {
+  const start = text.indexOf(`\n  ${name}:\n`);
+  assert.ok(start !== -1, `workflow job missing: ${name}`);
+  return text.slice(start + 1).split(/\n {2}[a-z][a-z0-9-]*:\n/, 1)[0];
+}
+
 const tmpDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'datgold-verify-cli-pkg-')));
 try {
   let packed;
@@ -58,10 +64,7 @@ try {
   });
 
   runCheck('.github/workflows/ci.yml defines verify-cli across ubuntu/windows/macos x Node 22/24 with artifact upload', () => {
-    const start = ciText.indexOf('\n  verify-cli:\n');
-    assert.ok(start !== -1, 'verify-cli job missing in ci.yml');
-    const nextJob = ciText.indexOf('\n  flaky-gate:\n', start);
-    const block = ciText.slice(start, nextJob === -1 ? ciText.length : nextJob);
+    const block = workflowJob(ciText, 'verify-cli');
     for (const osName of ['ubuntu-latest', 'windows-latest', 'macos-latest']) {
       assert.ok(block.includes(osName), `verify-cli missing OS ${osName}`);
     }
@@ -76,19 +79,39 @@ try {
   });
 
   runCheck('.github/workflows/release.yml wires CLI_ASSET packaging, manifest verification, and asset publishing', () => {
-    assert.ok(releaseText.includes('cli_asset: ${{ steps.values.outputs.cli_asset }}'), 'release.yml resolve output missing cli_asset');
-    assert.ok(releaseText.includes('node scripts/pack-proof-cli.mjs --out dist --install-smoke'), 'release.yml must pack and smoke-test CLI tarball');
-    assert.ok(releaseText.includes('--asset "$CLI_ASSET"'), 'release.yml must verify CLI_ASSET checksum in manifest');
-    assert.ok(releaseText.includes('"dist/$CLI_ASSET" "dist/$CLI_ASSET.sha256"'), 'release.yml must upload CLI tarball and .sha256 as release assets');
+    const resolve = workflowJob(releaseText, 'resolve');
+    const windows = workflowJob(releaseText, 'windows');
+    assert.ok(resolve.includes('cli_asset: ${{ steps.values.outputs.cli_asset }}'), 'resolve must expose cli_asset');
+    assert.ok(windows.includes('node scripts/pack-proof-cli.mjs --out dist --install-smoke'), 'windows must pack and smoke-test CLI tarball');
+    for (const suffix of ['', '.sha256']) {
+      assert.ok(windows.split('\n').some((line) => line.trim() === 'dist/${{ needs.resolve.outputs.cli_asset }}' + suffix),
+        `windows artifact is missing the CLI tarball${suffix}`);
+    }
+    for (const name of ['verify', 'publish']) {
+      assert.match(workflowJob(releaseText, name), /scripts\/verify-release-assets\.py [^\n]*--asset "\$CLI_ASSET"/,
+        `${name} must verify the CLI tarball digest`);
+    }
+    const releaseCommands = workflowJob(releaseText, 'publish').split('\n').filter((line) => /^\s*gh release create /.test(line));
+    assert.ok(releaseCommands.length > 0, 'publish must create a release');
+    assert.ok(releaseCommands.every((line) => line.includes('"dist/$CLI_ASSET" "dist/$CLI_ASSET.sha256"')),
+      'all release creation paths must publish the tarball and checksum');
   });
 
-  runCheck('docs/PROOF-OF-DONE.md documents bilingual English/Vietnamese install and 5-step workflow', () => {
-    assert.ok(quickstartText.includes('## English'), 'missing ## English section');
-    assert.ok(quickstartText.includes('## Tiếng Việt'), 'missing ## Tiếng Việt section');
-    assert.ok(quickstartText.includes('npm install -g ./DatGold-proof-cli-<version>.tgz'), 'missing npm install -g instruction');
-    assert.ok(quickstartText.includes('chatmcp --version'), 'missing chatmcp --version verification step');
-    for (const cmd of ['init', 'trust', 'snapshot', 'run', 'pack']) {
-      assert.ok(quickstartText.includes(`chatmcp verify ${cmd}`), `missing quickstart step chatmcp verify ${cmd}`);
+  runCheck('both quickstarts document the workflow exercised by the installed CLI', () => {
+    const [, english, vietnamese] = quickstartText.split(/^## (?:English|Tiếng Việt)$/m);
+    const expected = [
+      'init', 'trust', 'trust --sha256 "<digest>"', 'snapshot', 'run -- npm test', 'show', 'pack',
+      'check "<pack-file>"', 'trust --pack "<pack-file>"', 'trust --pack "<pack-file>" --sha256 "<digest>"',
+      'reproduce "<pack-file>" --base "<baseline-commit>"',
+    ].map((args) => 'chatmcp verify ' + args);
+    for (const [language, section] of [['English', english], ['Tiếng Việt', vietnamese]]) {
+      assert.ok(section, `missing ${language} quickstart`);
+      const commands = section.split('\n').map((line) => line.trim())
+        .filter((line) => line.startsWith('chatmcp verify ') && line !== 'chatmcp verify --help');
+      assert.deepEqual(commands, expected, `runnable ${language} quickstart commands`);
+      assert.ok(section.includes('npm install -g --ignore-scripts --omit=optional "./DatGold-proof-cli-<version>.tgz"'),
+        `missing the tested ${language} install command`);
+      assert.ok(section.includes('chatmcp --version'), `missing the ${language} version check`);
     }
   });
 

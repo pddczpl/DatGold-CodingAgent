@@ -16,7 +16,7 @@ DatGold packages the offline Proof-of-Done CLI (`chatmcp`) as a standalone tarba
 - **GitHub Releases** of [DatGold-CodingAgent](https://github.com/pddczpl/DatGold-CodingAgent/releases/latest) (attached alongside the installer and `RELEASE-MANIFEST.json`), or
 - **GitHub Actions CI artifacts** (`datgold-proof-cli` uploaded by the `verify-cli` job in `.github/workflows/ci.yml`).
 
-All commands inspect your workspace locally, store session state under DatGold's data directory (never inside your repository except `.chatmcp/acceptance.yml` when you run `init`), and make zero network calls.
+The CLI keeps verification state in DatGold's local data directory. The `init` command creates `.chatmcp/acceptance.yml` in your project. Checks run the commands you provide, so their requirements depend on your project.
 
 ### Requirements
 
@@ -25,30 +25,32 @@ All commands inspect your workspace locally, store session state under DatGold's
 
 ### Install from the tarball
 
-1. Verify the tarball checksum against its `.sha256` file before installing:
+1. Replace `<version>` with the downloaded version. For a GitHub Release, use the [owner-signed release manifest](RELEASING.md#steps-for-the-owner) to verify the archive's origin. Use the checksum file to detect damaged downloads.
 
-   **Linux / macOS (bash):**
+   **Linux:**
    ```bash
-   sha256sum -c DatGold-proof-cli-<version>.tgz.sha256
+   sha256sum -c "DatGold-proof-cli-<version>.tgz.sha256"
+   ```
+
+   **macOS:**
+   ```bash
+   shasum -a 256 -c "DatGold-proof-cli-<version>.tgz.sha256"
    ```
 
    **Windows (PowerShell):**
    ```powershell
-   $expected = ((Get-Content DatGold-proof-cli-<version>.tgz.sha256 -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-   $actual = (Get-FileHash DatGold-proof-cli-<version>.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+   $expected = ((Get-Content -LiteralPath "DatGold-proof-cli-<version>.tgz.sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+   $actual = (Get-FileHash -LiteralPath "DatGold-proof-cli-<version>.tgz" -Algorithm SHA256).Hash.ToLowerInvariant()
    if ($actual -ne $expected) { throw "Checksum mismatch" }
    ```
 
 2. Install globally with npm:
 
    ```bash
-   npm install -g ./DatGold-proof-cli-<version>.tgz
+   npm install -g --ignore-scripts --omit=optional "./DatGold-proof-cli-<version>.tgz"
    ```
 
-   > Or install into an isolated prefix without touching your global npm prefix:
-   > ```bash
-   > npm install -g --prefix ~/.local/datgold-cli ./DatGold-proof-cli-<version>.tgz
-   > ```
+   For a separate installation, add `--prefix "<directory>"`. To run `chatmcp`, put that directory's `bin` on `PATH` on Linux or macOS. On Windows, put the prefix itself on `PATH`.
 
 3. Verify the installed binary:
 
@@ -67,37 +69,50 @@ Run these steps inside the project directory you want to verify:
    ```bash
    chatmcp verify init
    ```
-   Review `.chatmcp/acceptance.yml` and edit the `criteria` and `checks` commands for your repository (for example `npm test` or `npm run lint`). See [PROOF-ACCEPTANCE.md](PROOF-ACCEPTANCE.md) for schema rules.
+   Review `.chatmcp/acceptance.yml` and declare your checks. The example below assumes a criterion with `run: npm test` and a project that can run that test. See [PROOF-ACCEPTANCE.md](PROOF-ACCEPTANCE.md) for the contract.
 
 2. **Trust the exact file bytes:**
    ```bash
    chatmcp verify trust
    ```
-   DatGold records the exact SHA-256 hash of `.chatmcp/acceptance.yml` in the owner trust store. Any later byte-level change invalidates trust until you explicitly run `trust` again.
+   Review the commands and copy the SHA-256 digest from the preview. The preview exits 1 until the current file is trusted. Confirm the displayed digest:
+   ```bash
+   chatmcp verify trust --sha256 "<digest>"
+   ```
+   A change to the file's bytes requires a new review and confirmation.
 
 3. **Capture a clean baseline snapshot before changes:**
+   If you plan to reproduce from a Git commit, commit the reviewed acceptance file and the project inputs first. Start from a clean checkout and save the output of `git rev-parse HEAD` as `<baseline-commit>`.
    ```bash
    chatmcp verify snapshot
    ```
    Takes a Git-backed content tree snapshot and opens a ledgered Proof-of-Done session for the workspace.
 
-4. **Run your trusted checks cleanly on the final tree:**
+4. **Make the project changes and run the check on the final tree:**
    ```bash
-   chatmcp verify run
+   chatmcp verify run -- npm test
    ```
-   Executes the trusted checks through DatGold's guarded runner, hashes raw stdout/stderr, detects check modifications against the baseline, and records verified receipts. (To run ad-hoc checks without touching acceptance criteria, pass `-- <command...>`.)
+   Pass the command after `--` and repeat for any other declared check. Run them again after any later edit so the receipts refer to the final tree.
 
 5. **Inspect or export the proof pack:**
    ```bash
    chatmcp verify show
-   chatmcp verify pack --out proof-pack.json
+   chatmcp verify pack
    ```
+   Use the displayed pack file path as `<pack-file>`. With `--json`, the same path is available in `data.packFile`.
 
-To verify or independently re-run a portable pack exported by someone else or a CI job:
+To verify a portable pack, and to review the commands it would run:
 
 ```bash
-chatmcp verify check proof-pack.json
-chatmcp verify reproduce proof-pack.json
+chatmcp verify check "<pack-file>"
+chatmcp verify trust --pack "<pack-file>"
+```
+
+To rerun the checks, review the pack's setup and checks before confirming its digest. Run from a checkout containing the original baseline commit.
+
+```bash
+chatmcp verify trust --pack "<pack-file>" --sha256 "<digest>"
+chatmcp verify reproduce "<pack-file>" --base "<baseline-commit>"
 ```
 
 ### Reference
@@ -117,7 +132,7 @@ DatGold đóng gói bộ công cụ dòng lệnh Proof-of-Done ngoại tuyến (
 - **GitHub Releases** của [DatGold-CodingAgent](https://github.com/pddczpl/DatGold-CodingAgent/releases/latest) (đính kèm cùng bộ cài đặt và `RELEASE-MANIFEST.json`), hoặc
 - **GitHub Actions CI artifacts** (`datgold-proof-cli` được tạo bởi job `verify-cli` trong `.github/workflows/ci.yml`).
 
-CLI chạy hoàn toàn cục bộ, không gọi mạng, và lưu trạng thái phiên làm việc trong thư mục dữ liệu của DatGold (không ghi rác vào mã nguồn dự án ngoài tệp `.chatmcp/acceptance.yml` khi chạy `init`).
+CLI lưu trạng thái kiểm chứng trong thư mục dữ liệu cục bộ của DatGold. Lệnh `init` tạo tệp `.chatmcp/acceptance.yml` trong dự án. Các lệnh kiểm tra do bạn cung cấp sẽ chạy theo yêu cầu của dự án.
 
 ### Yêu cầu
 
@@ -126,30 +141,32 @@ CLI chạy hoàn toàn cục bộ, không gọi mạng, và lưu trạng thái p
 
 ### Cài đặt từ gói .tgz
 
-1. Kiểm tra checksum SHA-256 trước khi cài:
+1. Thay `<version>` bằng phiên bản đã tải. Với gói tải từ GitHub Releases, dùng [manifest có chữ ký của chủ dự án](RELEASING.md#steps-for-the-owner) để xác minh nguồn gói. Tệp checksum giúp phát hiện lỗi khi tải.
 
-   **Linux / macOS (bash):**
+   **Linux:**
    ```bash
-   sha256sum -c DatGold-proof-cli-<version>.tgz.sha256
+   sha256sum -c "DatGold-proof-cli-<version>.tgz.sha256"
+   ```
+
+   **macOS:**
+   ```bash
+   shasum -a 256 -c "DatGold-proof-cli-<version>.tgz.sha256"
    ```
 
    **Windows (PowerShell):**
    ```powershell
-   $expected = ((Get-Content DatGold-proof-cli-<version>.tgz.sha256 -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-   $actual = (Get-FileHash DatGold-proof-cli-<version>.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+   $expected = ((Get-Content -LiteralPath "DatGold-proof-cli-<version>.tgz.sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+   $actual = (Get-FileHash -LiteralPath "DatGold-proof-cli-<version>.tgz" -Algorithm SHA256).Hash.ToLowerInvariant()
    if ($actual -ne $expected) { throw "Sai checksum" }
    ```
 
 2. Cài đặt toàn cục bằng npm:
 
    ```bash
-   npm install -g ./DatGold-proof-cli-<version>.tgz
+   npm install -g --ignore-scripts --omit=optional "./DatGold-proof-cli-<version>.tgz"
    ```
 
-   > Hoặc cài vào thư mục riêng mà không sửa cấu hình npm toàn cục:
-   > ```bash
-   > npm install -g --prefix ~/.local/datgold-cli ./DatGold-proof-cli-<version>.tgz
-   > ```
+   Để cài riêng, thêm `--prefix "<thư-mục>"`. Trên Linux hoặc macOS, thêm thư mục con `bin` vào `PATH`. Trên Windows, thêm chính thư mục cài đặt vào `PATH`.
 
 3. Kiểm tra cài đặt:
 
@@ -168,36 +185,49 @@ Chạy các lệnh sau bên trong thư mục dự án cần kiểm chứng:
    ```bash
    chatmcp verify init
    ```
-   Chỉnh sửa tiêu chí (`criteria`) và lệnh kiểm tra (`checks`) phù hợp với dự án. Xem chi tiết lược đồ tại [PROOF-ACCEPTANCE.md](PROOF-ACCEPTANCE.md).
+   Xem lại tệp và khai báo các lệnh kiểm tra. Ví dụ bên dưới dùng tiêu chí có `run: npm test`, trong dự án đã chạy được lệnh này. Xem quy tắc tệp tại [PROOF-ACCEPTANCE.md](PROOF-ACCEPTANCE.md).
 
 2. **Xác nhận tin cậy đúng từng byte của tệp nghiệm thu:**
    ```bash
    chatmcp verify trust
    ```
-   DatGold lưu mã băm SHA-256 nguyên bản của `.chatmcp/acceptance.yml`. Mọi thay đổi dù chỉ một ký tự sẽ làm mất trạng thái tin cậy cho tới khi bạn chạy `trust` lại.
+   Xem lại các lệnh và sao chép mã băm SHA-256 từ màn hình xem trước. Khi tệp chưa được tin cậy, lệnh xem trước thoát với mã 1. Xác nhận đúng mã băm đã xem:
+   ```bash
+   chatmcp verify trust --sha256 "<digest>"
+   ```
+   Khi tệp đổi nội dung, hãy xem lại và xác nhận mã băm mới.
 
 3. **Chụp baseline trước khi thay đổi mã nguồn:**
+   Nếu muốn chạy lại từ một commit, hãy commit tệp nghiệm thu và các tệp đầu vào trước. Khi thư mục làm việc đã sạch, lưu kết quả của `git rev-parse HEAD` làm `<baseline-commit>`.
    ```bash
    chatmcp verify snapshot
    ```
 
-4. **Chạy bộ kiểm tra đáng tin cậy trên trạng thái mã mới nhất:**
+4. **Sửa mã và chạy kiểm tra trên trạng thái cuối:**
    ```bash
-   chatmcp verify run
+   chatmcp verify run -- npm test
    ```
-   Ghi biên nhận (`receipt`) kèm hash đầu ra, phát hiện chỉnh sửa tệp kiểm tra so với baseline và đối chiếu cây thư mục cuối.
+   Truyền lệnh sau `--` và lặp lại với các lệnh kiểm tra còn lại. Nếu sửa mã tiếp, hãy chạy lại để biên nhận khớp với trạng thái cuối.
 
 5. **Xem báo cáo hoặc đóng gói bằng chứng:**
    ```bash
    chatmcp verify show
-   chatmcp verify pack --out proof-pack.json
+   chatmcp verify pack
    ```
+   Lấy đường dẫn tệp pack được in ra làm `<pack-file>`. Nếu dùng `--json`, đường dẫn nằm ở `data.packFile`.
 
-Để kiểm tra độc lập hoặc chạy lại gói bằng chứng do người khác hoặc CI xuất ra:
+Để kiểm tra gói bằng chứng và xem trước những lệnh sẽ chạy:
 
 ```bash
-chatmcp verify check proof-pack.json
-chatmcp verify reproduce proof-pack.json
+chatmcp verify check "<pack-file>"
+chatmcp verify trust --pack "<pack-file>"
+```
+
+Nếu muốn chạy lại, hãy xem kỹ lệnh chuẩn bị và lệnh kiểm tra trong pack, rồi xác nhận mã băm. Chạy từ một bản checkout có commit baseline ban đầu.
+
+```bash
+chatmcp verify trust --pack "<pack-file>" --sha256 "<digest>"
+chatmcp verify reproduce "<pack-file>" --base "<baseline-commit>"
 ```
 
 ### Tài liệu tham khảo

@@ -208,6 +208,9 @@ export function packProofCli({ repoRoot = DEFAULT_ROOT, outDir = path.join(DEFAU
       assert.equal(trustRes.status, 0, `verify trust failed: ${trustRes.stdout}\n${trustRes.stderr}`);
       assert.equal(JSON.parse(trustRes.stdout).code, 'trusted');
 
+      runGit(['add', '.chatmcp/acceptance.yml']);
+      runGit(['commit', '-m', 'acceptance contract']);
+      const baselineCommit = runGit(['rev-parse', 'HEAD']).stdout.trim();
       const snapRes = runCli(['verify', 'snapshot', '--json'], { cwd: sampleRepo, env: cliEnv });
       assert.equal(snapRes.status, 0, `verify snapshot failed: ${snapRes.stdout}\n${snapRes.stderr}`);
       assert.equal(JSON.parse(snapRes.stdout).code, 'snapshot_taken');
@@ -217,10 +220,31 @@ export function packProofCli({ repoRoot = DEFAULT_ROOT, outDir = path.join(DEFAU
       assert.equal(runRes.status, 0, `verify run failed: ${runRes.stdout}\n${runRes.stderr}`);
       assert.equal(JSON.parse(runRes.stdout).code, 'check_passed');
 
+      const showRes = runCli(['verify', 'show', '--json'], { cwd: sampleRepo, env: cliEnv });
+      assert.equal(showRes.status, 0, `verify show failed: ${showRes.stdout}\n${showRes.stderr}`);
       const packSmokeRes = runCli(['verify', 'pack', '--json'], { cwd: sampleRepo, env: cliEnv });
       assert.equal(packSmokeRes.status, 0, `verify pack failed: ${packSmokeRes.stdout}\n${packSmokeRes.stderr}`);
       const packJson = JSON.parse(packSmokeRes.stdout);
       assert.equal(packJson.code, 'pack_evidenced');
+      const packFile = path.relative(sampleRepo, packJson.data.packFile);
+      const readerState = path.join(scratch, 'reader-state');
+      fs.mkdirSync(readerState);
+      const reader = { cwd: sampleRepo, env: { ...cleanEnv, CHATMCP_STATE_DIR: readerState } };
+
+      const checkRes = runCli(['verify', 'check', packFile, '--json'], reader);
+      assert.equal(checkRes.status, 0, `verify check failed: ${checkRes.stdout}\n${checkRes.stderr}`);
+      assert.equal(JSON.parse(checkRes.stdout).code, 'pack_verified');
+      const packPreview = runCli(['verify', 'trust', '--pack', packFile, '--json'], reader);
+      assert.equal(packPreview.status, 1, `verify trust --pack preview expected exit 1: ${packPreview.stdout}`);
+      const packApproval = JSON.parse(packPreview.stdout);
+      assert.equal(packApproval.code, 'not_trusted');
+      assert.equal(packApproval.data.sha256, acceptanceSha);
+      const packTrust = runCli(['verify', 'trust', '--pack', packFile, '--sha256', packApproval.data.sha256, '--json'], reader);
+      assert.equal(packTrust.status, 0, `verify trust --pack failed: ${packTrust.stdout}\n${packTrust.stderr}`);
+      assert.equal(JSON.parse(packTrust.stdout).code, 'trusted');
+      const reproduced = runCli(['verify', 'reproduce', packFile, '--base', baselineCommit, '--json'], reader);
+      assert.equal(reproduced.status, 0, `verify reproduce failed: ${reproduced.stdout}\n${reproduced.stderr}`);
+      assert.equal(JSON.parse(reproduced.stdout).code, 'reproduced');
       smoke = { version: pkg.version, entryCount: entries.length, sha256, assetName };
     }
 
