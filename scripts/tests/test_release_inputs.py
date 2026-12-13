@@ -140,6 +140,7 @@ class ResolveReleaseInputsTests(unittest.TestCase):
             'companion_version': '1.5.2',
             'installer_asset': 'DatGoldSetup.exe',
             'companion_asset': 'DatGold-Browser-Companion.zip',
+            'cli_asset': 'DatGold-proof-cli-3.12.0.tgz',
             'manifest_asset': 'RELEASE-MANIFEST.json',
             'artifact_prefix': 'ChatMCP-v3.12.0',
             'baseline_tag': 'v3.9.0',
@@ -388,6 +389,32 @@ class VerifyReleaseAssetsTests(unittest.TestCase):
         bad = subprocess.run(base[:-4] + ['--asset', 'DatGoldSetup.exe'], capture_output=True, timeout=60)
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn('asset names', bad.stderr.decode())
+
+    def test_cli_tarball_asset_is_verified(self):
+        cli_bytes = b'fake cli tgz bytes'
+        cli_name = 'DatGold-proof-cli-3.12.0.tgz'
+        (self.dist / cli_name).write_bytes(cli_bytes)
+        digest = hashlib.sha256(cli_bytes).hexdigest()
+        (self.dist / (cli_name + '.sha256')).write_bytes(f'{digest}  {cli_name}\n'.encode('ascii'))
+        self.manifest['assets'].append({'name': cli_name, 'sha256': digest, 'bytes': len(cli_bytes)})
+        self.save()
+        problems = assets.verify(
+            dist=self.dist,
+            commit=self.COMMIT,
+            version='3.12.0',
+            companion_version='1.5.2',
+            asset_names=['DatGoldSetup.exe', 'DatGold-Browser-Companion.zip', cli_name],
+        )
+        self.assertEqual(problems, [])
+        (self.dist / cli_name).write_bytes(b'corrupted tgz')
+        bad = assets.verify(
+            dist=self.dist,
+            commit=self.COMMIT,
+            version='3.12.0',
+            companion_version='1.5.2',
+            asset_names=['DatGoldSetup.exe', 'DatGold-Browser-Companion.zip', cli_name],
+        )
+        self.assertTrue(any(cli_name in p and 'sha256' in p for p in bad), bad)
 
 
 if __name__ == '__main__':

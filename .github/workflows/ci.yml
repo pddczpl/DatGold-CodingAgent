@@ -141,6 +141,42 @@ jobs:
             DATGOLD-HUB/test-results/proof-tree-budget-*.json
           if-no-files-found: ignore
 
+  verify-cli:
+    name: Proof-of-Done CLI (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22', '24']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Configure Git identity for CLI suites
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "ci"
+      - name: Run Proof-of-Done CLI suite
+        working-directory: DATGOLD-HUB
+        run: node tests/verify-proof-cli.mjs
+      - name: Package and smoke-test installable CLI tarball
+        run: node scripts/pack-proof-cli.mjs --out dist/cli --install-smoke
+      - name: Upload Proof-of-Done CLI package
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: datgold-proof-cli
+          path: |
+            dist/cli/DatGold-proof-cli-*.tgz
+            dist/cli/DatGold-proof-cli-*.tgz.sha256
+          if-no-files-found: error
+
   flaky-gate:
     # A retry hides one timing accident, not a habit: this fails a run of main when FLAKY suites showed up in this run and in the two runs of main
     # before it (scripts/ci-flaky-gate.mjs reads the hub-test-summary-* artifacts of those runs; it only reads GitHub). Not for pull requests.

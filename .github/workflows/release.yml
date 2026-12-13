@@ -57,6 +57,7 @@ jobs:
       companion_version: ${{ steps.values.outputs.companion_version }}
       installer_asset: ${{ steps.values.outputs.installer_asset }}
       companion_asset: ${{ steps.values.outputs.companion_asset }}
+      cli_asset: ${{ steps.values.outputs.cli_asset }}
       manifest_asset: ${{ steps.values.outputs.manifest_asset }}
       artifact_prefix: ${{ steps.values.outputs.artifact_prefix }}
       baseline_tag: ${{ steps.values.outputs.baseline_tag }}
@@ -200,6 +201,7 @@ jobs:
       COMPANION_VERSION: ${{ needs.resolve.outputs.companion_version }}
       INSTALLER_ASSET: ${{ needs.resolve.outputs.installer_asset }}
       COMPANION_ASSET: ${{ needs.resolve.outputs.companion_asset }}
+      CLI_ASSET: ${{ needs.resolve.outputs.cli_asset }}
       MANIFEST_ASSET: ${{ needs.resolve.outputs.manifest_asset }}
       BASELINE_TAG: ${{ needs.resolve.outputs.baseline_tag }}
       BASELINE_ASSET: ${{ needs.resolve.outputs.baseline_asset }}
@@ -262,11 +264,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WebView2 smoke failed' }
           powershell -NoProfile -File scripts/Build-BrowserCompanion.ps1 -VerifyInstallerPayload
           if ($LASTEXITCODE -ne 0) { throw 'Companion source/ZIP/payload parity failed' }
+      - name: Package and test Proof-of-Done CLI tarball
+        run: |
+          node scripts/pack-proof-cli.mjs --out dist --install-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'CLI tarball packaging or install smoke failed' }
       - name: Verify final asset checksums and record provenance
         run: |
           $ErrorActionPreference = 'Stop'
           $assets = @()
-          foreach ($name in @("$env:INSTALLER_ASSET","$env:COMPANION_ASSET")) {
+          foreach ($name in @("$env:INSTALLER_ASSET","$env:COMPANION_ASSET","$env:CLI_ASSET")) {
             $file = Join-Path dist $name
             $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
             $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
@@ -287,6 +293,8 @@ jobs:
             dist/${{ needs.resolve.outputs.installer_asset }}.sha256
             dist/${{ needs.resolve.outputs.companion_asset }}
             dist/${{ needs.resolve.outputs.companion_asset }}.sha256
+            dist/${{ needs.resolve.outputs.cli_asset }}
+            dist/${{ needs.resolve.outputs.cli_asset }}.sha256
             dist/${{ needs.resolve.outputs.manifest_asset }}
           if-no-files-found: error
       - name: Preserve actual Windows evidence even on failure
@@ -311,6 +319,7 @@ jobs:
       COMPANION_VERSION: ${{ needs.resolve.outputs.companion_version }}
       INSTALLER_ASSET: ${{ needs.resolve.outputs.installer_asset }}
       COMPANION_ASSET: ${{ needs.resolve.outputs.companion_asset }}
+      CLI_ASSET: ${{ needs.resolve.outputs.cli_asset }}
       ARTIFACT_PREFIX: ${{ needs.resolve.outputs.artifact_prefix }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -350,7 +359,7 @@ jobs:
       - name: Retrieve only artifacts from this successful workflow run
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_PREFIX-Windows-and-Companion" --dir dist
       - name: Verify the asset hashes against the manifest
-        run: python3 -I scripts/verify-release-assets.py --dist dist --commit "$GITHUB_SHA" --version "$VERSION" --companion-version "$COMPANION_VERSION" --asset "$INSTALLER_ASSET" --asset "$COMPANION_ASSET"
+        run: python3 -I scripts/verify-release-assets.py --dist dist --commit "$GITHUB_SHA" --version "$VERSION" --companion-version "$COMPANION_VERSION" --asset "$INSTALLER_ASSET" --asset "$COMPANION_ASSET" --asset "$CLI_ASSET"
       - name: Say what a dry run did not do
         if: ${{ inputs.dry_run }}
         run: echo "Dry run of v$VERSION at $GITHUB_SHA passed every gate. No tag and no release were created; the publish job is skipped." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -373,6 +382,7 @@ jobs:
       COMPANION_VERSION: ${{ needs.resolve.outputs.companion_version }}
       INSTALLER_ASSET: ${{ needs.resolve.outputs.installer_asset }}
       COMPANION_ASSET: ${{ needs.resolve.outputs.companion_asset }}
+      CLI_ASSET: ${{ needs.resolve.outputs.cli_asset }}
       MANIFEST_ASSET: ${{ needs.resolve.outputs.manifest_asset }}
       ARTIFACT_PREFIX: ${{ needs.resolve.outputs.artifact_prefix }}
     steps:
@@ -385,7 +395,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main || { echo 'A release is published from main only'; exit 1; }
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_PREFIX-Windows-and-Companion" --dir dist
-          python3 -I scripts/verify-release-assets.py --dist dist --commit "$GITHUB_SHA" --version "$VERSION" --companion-version "$COMPANION_VERSION" --asset "$INSTALLER_ASSET" --asset "$COMPANION_ASSET"
+          python3 -I scripts/verify-release-assets.py --dist dist --commit "$GITHUB_SHA" --version "$VERSION" --companion-version "$COMPANION_VERSION" --asset "$INSTALLER_ASSET" --asset "$COMPANION_ASSET" --asset "$CLI_ASSET"
       - name: Publish version tag without moving existing tags and release assets
         run: |
           set -euo pipefail
@@ -400,10 +410,10 @@ jobs:
             git push origin "refs/tags/$TAG"
           fi
           if [ "$PRERELEASE" = true ]; then
-            gh release create "$TAG" "dist/$INSTALLER_ASSET" "dist/$INSTALLER_ASSET.sha256" "dist/$COMPANION_ASSET" "dist/$COMPANION_ASSET.sha256" "dist/$MANIFEST_ASSET" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "$TITLE" --notes-file "$NOTES_FILE"
+            gh release create "$TAG" "dist/$INSTALLER_ASSET" "dist/$INSTALLER_ASSET.sha256" "dist/$COMPANION_ASSET" "dist/$COMPANION_ASSET.sha256" "dist/$CLI_ASSET" "dist/$CLI_ASSET.sha256" "dist/$MANIFEST_ASSET" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "$TITLE" --notes-file "$NOTES_FILE"
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           else
-            gh release create "$TAG" "dist/$INSTALLER_ASSET" "dist/$INSTALLER_ASSET.sha256" "dist/$COMPANION_ASSET" "dist/$COMPANION_ASSET.sha256" "dist/$MANIFEST_ASSET" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TITLE" --notes-file "$NOTES_FILE"
+            gh release create "$TAG" "dist/$INSTALLER_ASSET" "dist/$INSTALLER_ASSET.sha256" "dist/$COMPANION_ASSET" "dist/$COMPANION_ASSET.sha256" "dist/$CLI_ASSET" "dist/$CLI_ASSET.sha256" "dist/$MANIFEST_ASSET" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TITLE" --notes-file "$NOTES_FILE"
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           fi
           echo "Published $TAG. Sign $MANIFEST_ASSET by hand and upload the signature (docs/RELEASING.md); the signing key never reaches CI." | tee -a "$GITHUB_STEP_SUMMARY"

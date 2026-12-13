@@ -24,7 +24,7 @@ the command is `chatmcp`, its file `DATGOLD-HUB/bin/chatmcp.mjs`, its code `DATG
 
 ## Running it
 
-From a checkout: `node DATGOLD-HUB/bin/chatmcp.mjs verify <command>`. `DATGOLD-HUB/package.json` names it in `bin` (`chatmcp`) and lists
+From a checkout: `node DATGOLD-HUB/bin/chatmcp.mjs verify <command>`. For installing the packaged standalone tarball (`DatGold-proof-cli-<version>.tgz`) with `npm install -g`, see the bilingual quickstart in [PROOF-OF-DONE.md](PROOF-OF-DONE.md). `DATGOLD-HUB/package.json` names it in `bin` (`chatmcp`) and lists
 `bin/` and `lib/` in `files`, so `npm link` (or an install of a packed Hub) puts `chatmcp` on the PATH. It needs Node.js 22.12 or newer
 and, for `pack`, Git.
 
