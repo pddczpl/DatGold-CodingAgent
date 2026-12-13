@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileAtomic } from '../fs-safe.mjs';
 
 export const TRUST_FILE = path.join('proof', 'trusted-acceptance.json');
+export const TRUST_STORE_VERSION = 1;
 export const TRUST_STORE_MAX_BYTES = 1024 * 1024;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_APPROVED_BY = 200;
@@ -35,7 +36,7 @@ const sameKeys = (object, keys) => {
 function entriesOf(text) {
   let data;
   try { data = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return null; }
-  if (!isPlainObject(data) || !sameKeys(data, ['version', 'trusted']) || data.version !== 1 || !isPlainObject(data.trusted)) return null;
+  if (!isPlainObject(data) || !sameKeys(data, ['version', 'trusted']) || data.version !== TRUST_STORE_VERSION || !isPlainObject(data.trusted)) return null;
   const entries = new Map();
   for (const [digest, entry] of Object.entries(data.trusted)) {
     if (!DIGEST.test(digest) || !isPlainObject(entry) || !sameKeys(entry, ['approvedBy', 'at'])) return null;
@@ -64,7 +65,7 @@ async function load(file) {
 async function save(file, entries) {
   const trusted = {};
   for (const digest of [...entries.keys()].sort()) trusted[digest] = entries.get(digest);
-  await writeFileAtomic(file, `${JSON.stringify({ version: 1, trusted }, null, 2)}\n`, { mode: 0o600 });
+  await writeFileAtomic(file, `${JSON.stringify({ version: TRUST_STORE_VERSION, trusted }, null, 2)}\n`, { mode: 0o600 });
 }
 
 // One queue per store file for the whole process: two store objects on the same folder still take turns.

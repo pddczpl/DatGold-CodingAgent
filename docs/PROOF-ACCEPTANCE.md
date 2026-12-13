@@ -151,7 +151,7 @@ digest, an entry without exactly its two fields, more than 1 MiB or a folder in 
 **The bytes must come from one source.** The hash is over the exact bytes, so the same file with CRLF and with LF line breaks has two
 hashes. The bytes hashed when the owner approves and the bytes passed as the baseline at task start must be read the same way (the raw
 bytes of the working-tree file, not a copy re-encoded by Git or an editor); otherwise a trusted file looks untrusted. That fails closed
-(nothing runs), but pod-21 and pod-24 must read the file the same way.
+(nothing runs), but pod-21 and pod-24 must read the file the same way. For version compatibility across `.chatmcp/acceptance.yml` and `trusted-acceptance.json`, see [PROOF-MIGRATION.md](PROOF-MIGRATION.md).
 
 **What the store does and does not protect against.** It protects against commands put into the workspace file (a dependency, a pasted
 issue, a page the agent read, an edit the agent makes with its file tools, which refuse the Hub's data folder). It does not protect

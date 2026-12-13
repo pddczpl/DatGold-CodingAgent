@@ -18,6 +18,8 @@ import { discoverProjectChecks } from '../project-check-discovery.mjs';
 import { YAML_DEFAULT_MAX_DEPTH, YamlSubsetError, parseYamlSubset } from './yaml-subset.mjs';
 
 export const ACCEPTANCE_FILE = '.chatmcp/acceptance.yml';
+export const ACCEPTANCE_VERSION = 1;
+const VERSION_LINE = `version: ${ACCEPTANCE_VERSION}`;
 export const ACCEPTANCE_MAX_BYTES = 64 * 1024;
 export const ACCEPTANCE_LIMITS = Object.freeze({
   criteria: 100, checksPerCriterion: 20, inspect: 50, protected: 200, setup: 50,
@@ -36,8 +38,8 @@ const REASONS = {
   empty_file: 'the file has no content',
   not_a_mapping: 'the file must be a mapping (version, criteria, ...)',
   unknown_key: 'unknown key',
-  missing_version: '`version: 1` is required',
-  unsupported_version: 'only `version: 1` is supported',
+  missing_version: '`' + VERSION_LINE + '` is required',
+  unsupported_version: 'only `' + VERSION_LINE + '` is supported',
   missing_key: 'a required key is missing',
   bad_type: 'wrong type',
   bad_value: 'value out of range',
@@ -203,7 +205,7 @@ export function parseAcceptance(input) {
   const f = fields(root, ['version', 'criteria', 'protected', 'reproduce']);
   if (!f.has('version')) fail(root.line, 'missing_version');
   const version = f.get('version').value;
-  if (version.kind !== 'scalar' || version.value !== 1 || version.style !== 'plain') fail(f.get('version').line, 'unsupported_version', String(version.value ?? ''));
+  if (version.kind !== 'scalar' || version.value !== ACCEPTANCE_VERSION || version.style !== 'plain') fail(f.get('version').line, 'unsupported_version', String(version.value ?? ''));
   if (!f.has('criteria')) fail(root.line, 'missing_key', 'criteria');
   const criteriaEntry = f.get('criteria');
   if (isNull(criteriaEntry.value)) fail(criteriaEntry.line, 'empty_criteria');
@@ -218,7 +220,7 @@ export function parseAcceptance(input) {
     const r = fields(mapping(f.get('reproduce')), ['setup']);
     if (r.has('setup')) reproduce.setup = sequence(r.get('setup'), ACCEPTANCE_LIMITS.setup).map((item) => command(item, 'a `setup` command'));
   }
-  return { version: 1, criteria, protected: protectedGlobs, reproduce };
+  return { version: ACCEPTANCE_VERSION, criteria, protected: protectedGlobs, reproduce };
 }
 
 const EMPTY = Object.freeze({ criteria: [], protected: [], reproduce: { setup: [] } });
@@ -315,7 +317,7 @@ export async function proposeAcceptance(workspace) {
   const lines = [
     `# Proposed ${ACCEPTANCE_FILE}, built by DatGold from the project's own files (nothing was run or written).`,
     '# Review it and save it: no check in it runs before the owner trusts the sha256 of the saved file.',
-    'version: 1',
+    VERSION_LINE,
     'criteria:',
   ];
   const taken = new Set();
@@ -324,7 +326,7 @@ export async function proposeAcceptance(workspace) {
   for (const check of suggested) {
     const criterion = [`    text: ${q(`The check \`${check.command}\` passes (found in ${check.from}).`)}`, '    checks:', `      - run: ${q(check.command)}`];
     // The reader decides: a criterion it would refuse (a file name with a hidden character, say) is reported, not written.
-    try { parseAcceptance(['version: 1', 'criteria:', '  - id: probe', ...criterion, ''].join('\n')); } catch (error) {
+    try { parseAcceptance([VERSION_LINE, 'criteria:', '  - id: probe', ...criterion, ''].join('\n')); } catch (error) {
       if (!(error instanceof AcceptanceError)) throw error;
       skipped.push({ command: check.command, from: check.from, reason: error.reason });
       continue;
