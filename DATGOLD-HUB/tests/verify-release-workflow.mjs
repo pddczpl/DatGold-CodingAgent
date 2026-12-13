@@ -60,7 +60,7 @@ const LITERALS = [ // longest first: the title and the file names contain the ve
   [FROZEN_VERSION, '{VERSION}'],
   ['1.5.2', '{COMPANION_VERSION}'],
 ];
-const NAMES = ['BASELINE_SHA256', 'BASELINE_VERSION', 'BASELINE_ASSET', 'BASELINE_TAG', 'COMPANION_VERSION', 'COMPANION_ASSET', 'INSTALLER_ASSET', 'MANIFEST_ASSET', 'ARTIFACT_PREFIX', 'NOTES_FILE', 'VERSION', 'TITLE', 'TAG'];
+const NAMES = ['BASELINE_SHA256', 'BASELINE_VERSION', 'BASELINE_ASSET', 'BASELINE_TAG', 'COMPANION_VERSION', 'COMPANION_ASSET', 'INSTALLER_ASSET', 'CLI_ASSET', 'MANIFEST_ASSET', 'ARTIFACT_PREFIX', 'NOTES_FILE', 'VERSION', 'TITLE', 'TAG'];
 
 export function normalize(line) {
   let text = line.replace(/["']/g, '').replace(/\s+/g, ' ').trim();
@@ -136,6 +136,12 @@ const CHANGED = {
   'Complete no-skip Hub regression': [
     [/^node DATGOLD-HUB\/tests\/run-all\.mjs --no-skip all --json /, (line, shards) => line.replace('--no-skip all ', '--no-skip all --shard ${{ matrix.shard }}/' + shards + ' '), 'the list runs in shards, one job each (section 7)'],
   ],
+  'Verify final asset checksums and record provenance': [
+    [/^foreach \(\$name in @\(\{INSTALLER_ASSET\},\{COMPANION_ASSET\}\)\) \{$/, () => 'foreach ($name in @({INSTALLER_ASSET},{COMPANION_ASSET},{CLI_ASSET})) {', 'the Proof-of-Done CLI tarball is hashed and added to RELEASE-MANIFEST.json alongside the installer and Companion (pod-28)'],
+  ],
+  'Publish version tag without moving existing tags and release assets': [
+    [/^gh release create /, (line) => line.replace('dist/{MANIFEST_ASSET}', 'dist/{CLI_ASSET} dist/{CLI_ASSET}.sha256 dist/{MANIFEST_ASSET}'), 'the Proof-of-Done CLI tarball and checksum are attached as release assets (pod-28)'],
+  ],
 };
 const REMOVED = {
   'Guard exact commit and all component versions': [
@@ -161,6 +167,7 @@ const REMOVED = {
 const ADDED = new Set([ // steps of release.yml with no counterpart in 3.11.2
   'A real release runs only from main',
   'Derive every value of the release from the repository',
+  'Package and test Proof-of-Done CLI tarball',
   'Verify the asset hashes against the manifest',
   'Say what a dry run did not do',
   'Retrieve only artifacts from this successful workflow run and verify them again',

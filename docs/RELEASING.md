@@ -22,7 +22,7 @@ run, listing every problem, when the files disagree:
 | Companion version | `DATGOLD-HUB/extension/manifest.json` | the `companion_version` input when given; the installed-Companion check in `scripts/tests/Test-NativeLifecycle.ps1` |
 | release notes | `docs/releases/RELEASE-NOTES-v<version>.md` | must exist |
 | title (and tag message) | the first H1 of the notes, outside code blocks; an em or en dash becomes ` - ` | must start with `DatGold v<version> `; says `(test build)` exactly when `prerelease` is ticked |
-| assets | `DatGoldSetup.exe`, `DatGold-Browser-Companion.zip`, their `.sha256` files, `RELEASE-MANIFEST.json` | the names `scripts/Build-Installer.ps1` and `scripts/Build-BrowserCompanion.ps1` write; no old-named `ChatMCP-Browser-Companion.zip` (owner's decision of 2026-10-28, from v3.11.1 on) |
+| assets | `DatGoldSetup.exe`, `DatGold-Browser-Companion.zip`, `DatGold-proof-cli-<version>.tgz`, their `.sha256` files, `RELEASE-MANIFEST.json` | names produced by `scripts/Build-Installer.ps1`, `scripts/Build-BrowserCompanion.ps1`, and `scripts/pack-proof-cli.mjs` |
 | upgrade baseline | the published v3.9.0 `ChatMCPSetup.exe`, pinned by SHA-256 in the script (owner's decision) | the `digest` GitHub records for that asset, and the hash of the downloaded file |
 
 `tests/verify-release-workflow.mjs` compares `release.yml` line by line with a frozen copy of `publish-v3.11.2.yml`
@@ -43,7 +43,8 @@ when `dry_run` stops defaulting to true, or when a second `publish-v*.yml` is ad
      when it fails.
    - **windows**: the release-source and release-input regressions, the native unit tests and the installer payload test; a fresh installer
      build; the real upgrade from the pinned v3.9.0 installer, the installed EXE lifecycle and uninstall; the WebView2 smoke and the
-     Companion parity; then the checksums and `RELEASE-MANIFEST.json`, and the source provenance check.
+      Companion parity; then packaging and an isolated install smoke test for the Proof-of-Done CLI; then the checksums,
+      `RELEASE-MANIFEST.json`, and the source provenance check.
 3. **verify** (Linux, read-only), only when all of those succeeded: [`scripts/verify-release-evidence.mjs`](../scripts/verify-release-evidence.mjs)
    refuses the run unless the evidence of the shards shows every Hub suite of this commit (the list `run-all.mjs --list` prints) exactly
    once, each `PASS` with exit code 0, no skip and no retry; the regular CI (`ci.yml`) must have succeeded on this exact commit; the
