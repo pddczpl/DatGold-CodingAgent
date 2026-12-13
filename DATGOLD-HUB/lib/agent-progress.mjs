@@ -6,6 +6,7 @@ import { RECOVERY_POINTS, isRoutinePoll } from './agent-autonomy.mjs';
 
 export const NO_PROGRESS_WARNING = 4;
 export const NO_PROGRESS_LIMIT = 10;
+export const PROGRESS_VERSION = 1;
 const MAX_FINGERPRINTS = 80;
 const MAX_LABELS = 24;
 const MAX_LABEL = 160;
@@ -93,9 +94,9 @@ export function receiptSummary(progressValue, { tree } = {}) {
 }
 
 export function createTaskProgress(saved = null, { newRun = false } = {}) {
-  const data = object(saved) && saved.version === 1 ? saved : {};
+  const data = object(saved) && saved.version === PROGRESS_VERSION ? saved : {};
   return project({
-    version: 1,
+    version: PROGRESS_VERSION,
     phase: PHASES.has(data.phase) ? data.phase : 'planning',
     observedResults: positive(data.observedResults),
     duplicateResults: positive(data.duplicateResults),

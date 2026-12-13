@@ -114,7 +114,7 @@ knows (the guard gives it each call's trees and `mayChangeFiles`, and `noteTree`
 A task file written before pod-18 holds the four lists without trees and no `receipts`. `createTaskProgress` moves them into `receipts` with
 no tree, so they load, are counted and shown, and are of **unknown** freshness: none is fresh, none is offered for acceptance. A tree
 written into such a list is not believed. The completion such a task was given is shown as it was saved. A Studio timeline of an older
-version loads with its counts, `verified: false` and `freshness: 'unknown'`.
+version loads with its counts, `verified: false` and `freshness: 'unknown'`. See [PROOF-MIGRATION.md](PROOF-MIGRATION.md) for the full format version inventory and fail-closed upgrade rules across Proof-of-Done artifacts.
 
 ## What the UI shows
 

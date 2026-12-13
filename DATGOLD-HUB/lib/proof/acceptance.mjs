@@ -18,6 +18,7 @@ import { discoverProjectChecks } from '../project-check-discovery.mjs';
 import { YAML_DEFAULT_MAX_DEPTH, YamlSubsetError, parseYamlSubset } from './yaml-subset.mjs';
 
 export const ACCEPTANCE_FILE = '.chatmcp/acceptance.yml';
+export const ACCEPTANCE_VERSION = 1;
 export const ACCEPTANCE_MAX_BYTES = 64 * 1024;
 export const ACCEPTANCE_LIMITS = Object.freeze({
   criteria: 100, checksPerCriterion: 20, inspect: 50, protected: 200, setup: 50,

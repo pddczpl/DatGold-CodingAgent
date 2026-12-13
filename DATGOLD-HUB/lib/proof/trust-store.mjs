@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileAtomic } from '../fs-safe.mjs';
 
 export const TRUST_FILE = path.join('proof', 'trusted-acceptance.json');
+export const TRUST_STORE_VERSION = 1;
 export const TRUST_STORE_MAX_BYTES = 1024 * 1024;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_APPROVED_BY = 200;
