@@ -712,7 +712,7 @@ try{
     await fs.mkdir(path.join(root, 'src'));
     await fs.writeFile(path.join(root, 'src', 'app.mjs'), 'export const value = 1;\n');
     let runNo = 0;
-    const runCalibrated = async (usageSequence) => {
+    const runCalibrated = async (usageSequence, { cancelOnCompaction = false } = {}) => {
       runNo += 1;
       let locked = false;
       let steps = 0;
@@ -738,8 +738,9 @@ try{
         ready: () => true,
         snapshot: () => ({ provider: 'fixture', model: 'fixture-ac5' }),
         state: () => ({ contextWindowTokens: window }),
-        async respond({ input }) {
+        async respond({ input, signal }) {
           steps += 1;
+          signal.throwIfAborted();
           const stepIndex = steps - 1;
           const compactedHere = String(input[0]?.content?.[0]?.text ?? '').startsWith('STRUCTURED CONTEXT CHECKPOINT')
             || input.some((item) => item?.type === 'function_call_output' && typeof item.output === 'string' && item.output.includes('[Smart Compaction'));
@@ -763,17 +764,29 @@ try{
       const runner = new AgentRunner({ manager, provider, taskDirectory });
       await runner.load();
       let timer;
+      let cancellation;
+      const unsubscribe = runner.subscribe(({ type, event, taskId }) => {
+        if (cancelOnCompaction && type === 'event'
+          && (event.type === 'context_compaction' || event.type === 'context_compaction_skipped')) {
+          cancellation ??= runner.cancel(taskId);
+        }
+      });
       try {
         const started = await runner.start({ prompt: 'Inspect src/app.mjs step by step.', maxSteps: 16 });
         const finish = await Promise.race([
           runner.context.done.promise,
           new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('ac-5 agent test timed out')), 15000); }),
         ]);
-        assert.equal(finish.status, 'completed', finish.error);
+        assert.equal(finish.status, cancelOnCompaction ? 'cancelled' : 'completed', finish.error);
+        if (cancelOnCompaction) {
+          assert.ok(cancellation, 'the task reached the compaction event');
+          assert.equal((await cancellation).errorCode, 'user_cancelled');
+        }
         const events = (await fs.readFile(path.join(taskDirectory, started.id, 'transcript.jsonl'), 'utf8'))
           .split('\n').filter(Boolean).map((line) => JSON.parse(line));
-        return { finish, calls, events, window };
+        return { finish, calls, events, window, modelRequests: steps };
       } finally {
+        unsubscribe();
         clearTimeout(timer);
         await runner.shutdown();
       }
@@ -818,6 +831,10 @@ try{
     assert.equal(fallbackRun.events.filter((e) => e.type === 'context_compaction').length, 0, '0/null usage never triggers false compaction');
     assert.ok(fallbackRun.calls.every((c) => !c.compactedHere));
     console.log('PASS AgentRunner ac-5: calibrated compaction on 0.9*window usage, event telemetry, compacted view preservation, and 0/null fallback');
+
+    const stoppedRun = await runCalibrated([{ input_tokens: 38000, output_tokens: 10 }], { cancelOnCompaction: true });
+    assert.equal(stoppedRun.modelRequests, 1, 'a stop during compaction must prevent the next provider call');
+    console.log('PASS cancellation during compaction stops before the next model request');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
