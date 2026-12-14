@@ -8,7 +8,6 @@
 //   2. Generates an 8,000-file Git repository via proof-tree-fixtures and enforces cold, warm p95, and mean
 //      per-call scan budgets, printing one `PROOF_MUTATION_BUDGET {...}` JSON line.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
@@ -34,16 +33,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'chatmcp-proof-mutation-')));
 
-function runGit(cwd, args) {
-  const result = spawnSync(
-    'git',
-    ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
-    { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true }
-  );
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${result.stderr}`);
-  return result.stdout;
-}
-
 async function createMutationRepo(name) {
   const dir = path.join(root, name);
   await fs.mkdir(dir, { recursive: true });
@@ -53,14 +42,14 @@ async function createMutationRepo(name) {
   await fs.writeFile(path.join(dir, 'notes.txt'), 'original notes line\n');
   await fs.writeFile(path.join(dir, 'extra.txt'), 'extra content\n');
   await fs.writeFile(path.join(dir, 'package.json'), `${JSON.stringify({ name: 'mutation-probe', version: '1.0.0', scripts: { test: 'node check.js' } }, null, 2)}\n`);
-  runGit(dir, ['init', '-q', '-b', 'main']);
-  runGit(dir, ['add', '-A']);
-  runGit(dir, ['commit', '-q', '-m', 'initial']);
-  runGit(dir, ['checkout', '-q', '-b', 'alt']);
+  fixtureGit(dir, ['init', '-q', '-b', 'main']);
+  fixtureGit(dir, ['add', '-A']);
+  fixtureGit(dir, ['commit', '-q', '-m', 'initial']);
+  fixtureGit(dir, ['checkout', '-q', '-b', 'alt']);
   await fs.writeFile(path.join(dir, 'alt-branch.txt'), 'from alt branch\n');
-  runGit(dir, ['add', 'alt-branch.txt']);
-  runGit(dir, ['commit', '-q', '-m', 'alt commit']);
-  runGit(dir, ['checkout', '-q', 'main']);
+  fixtureGit(dir, ['add', 'alt-branch.txt']);
+  fixtureGit(dir, ['commit', '-q', '-m', 'alt commit']);
+  fixtureGit(dir, ['checkout', '-q', 'main']);
   return dir;
 }
 
@@ -270,9 +259,9 @@ try {
     await fs.writeFile(path.join(tsRepo, 'sample.ts'), 'export const alphaValue = 1;\nexport const betaValue = alphaValue + 2;\n');
     await fs.writeFile(path.join(tsRepo, 'check-ts.js'), "console.log('TS CHECK OK');\n");
     await fs.writeFile(path.join(tsRepo, 'package.json'), `${JSON.stringify({ name: 'lsp-mutation', version: '1.0.0', scripts: { test: 'node check-ts.js' } }, null, 2)}\n`);
-    runGit(tsRepo, ['init', '-q', '-b', 'main']);
-    runGit(tsRepo, ['add', '-A']);
-    runGit(tsRepo, ['commit', '-q', '-m', 'init ts']);
+    fixtureGit(tsRepo, ['init', '-q', '-b', 'main']);
+    fixtureGit(tsRepo, ['add', '-A']);
+    fixtureGit(tsRepo, ['commit', '-q', '-m', 'init ts']);
 
     const lspManager = await createHub(path.join(root, 'lsp-hub-data'), HUB_DIR);
     lspManager.intelligence.bundleRoot = lspBundle;
@@ -336,7 +325,12 @@ try {
   const coldEng = await engine.snapshot({ full: true });
   assert.equal(coldEng.treeAlgorithm, TREE_ALGORITHM.gitPinned, coldEng.engineReason);
   const warmRuns = [];
-  for (let i = 0; i < 10; i += 1) warmRuns.push((await timed(() => engine.snapshot())).ms);
+  for (let i = 0; i < 10; i += 1) {
+    const res = await timed(() => engine.snapshot());
+    assert.equal(res.value.status, 'ok', `8k warm snapshot ${i} failed: ${res.value.status}`);
+    assert.equal(res.value.tree, coldEng.tree, `8k warm snapshot ${i} tree drifted`);
+    warmRuns.push(res.ms);
+  }
   const warmP95Ms = Math.round(percentile(warmRuns, 95));
   const warmLimitMs = Math.max(300, 3 * statusP95Ms);
   const perCallLimitMs = 2500;

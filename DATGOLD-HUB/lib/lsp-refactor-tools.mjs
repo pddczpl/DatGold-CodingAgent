@@ -34,16 +34,34 @@ export function applyLspTextEdits(source,edits) {
   for(const p of patches)text=text.slice(0,p.start)+p.newText+text.slice(p.end);
   return text;
 }
-function normalizeEdits(response,uri) {
-  if(!response)return {files:[],edits:[]};
-  if(Array.isArray(response))return {files:[uri],edits:response};
-  if(response.changes) {
-    const uris=Object.keys(response.changes);
-    return {files:uris,edits:uris.length===1&&uris[0]===uri?response.changes[uri]:[]};
+async function classifyWorkspaceEdits(workspace,target,response,uri) {
+  if(!response)return {files:[],edits:[],extra:false};
+  if(Array.isArray(response))return {files:[uri],edits:response,extra:false};
+  const targetReal=await fs.realpath(target.absolute);
+  const matchesTarget=async(entryUri)=>{
+    const resolved=await resolveLspFileUri(workspace,entryUri);
+    return (await fs.realpath(resolved.absolute))===targetReal;
+  };
+  if(response.changes&&typeof response.changes==='object'&&!Array.isArray(response.changes)) {
+    const entries=Object.entries(response.changes);
+    if(entries.length===0)return {files:[],edits:[],extra:false};
+    if(entries.length===1) {
+      const [entryUri,edits]=entries[0];
+      if(!Array.isArray(edits))throw fail('unsupported_workspace_edit','Unsupported LSP WorkspaceEdit shape.');
+      if(await matchesTarget(entryUri))return {files:[entryUri],edits,extra:false};
+      return {files:[entryUri],edits:[],extra:true};
+    }
+    return {files:entries.map(([entryUri])=>entryUri),edits:[],extra:true};
   }
-  if(response.documentChanges) {
+  if(Array.isArray(response.documentChanges)) {
     const changes=response.documentChanges;
-    return {files:changes.map(x=>x.textDocument?.uri||x.uri||'<resource-operation>'),edits:changes.length===1&&changes[0].textDocument?.uri===uri?changes[0].edits:[]};
+    if(changes.length===0)return {files:[],edits:[],extra:false};
+    if(changes.length===1&&typeof changes[0]?.textDocument?.uri==='string'&&Array.isArray(changes[0].edits)) {
+      const entryUri=changes[0].textDocument.uri;
+      if(await matchesTarget(entryUri))return {files:[entryUri],edits:changes[0].edits,extra:false};
+      return {files:[entryUri],edits:[],extra:true};
+    }
+    return {files:changes.map(x=>x?.textDocument?.uri||x?.uri||'<resource-operation>'),edits:[],extra:true};
   }
   throw fail('unsupported_workspace_edit','Unsupported LSP WorkspaceEdit shape.');
 }
@@ -248,8 +266,8 @@ export class SemanticTools {
       if(apply)throw fail('not_applicable','No applicable source transformation returned by LSP.');
       return ok({operation:op,uri,previewOnly:true,result:response,sha256:ctx.sha256});
     }
-    const normalized=normalizeEdits(workspaceEdit,uri);
-    const extra=normalized.files.some(f=>f!==uri);
+    const normalized=await classifyWorkspaceEdits(this.workspace,ctx.target,workspaceEdit,uri);
+    const extra=normalized.extra;
     if(apply&&extra){
       const applied=await applyLspWorkspaceEditsTransaction(this.workspace,workspaceEdit,expectedFiles);
       return ok({operation:op,uri,...applied});

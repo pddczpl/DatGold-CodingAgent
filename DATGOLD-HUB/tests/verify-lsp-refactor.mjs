@@ -16,13 +16,15 @@ try {
   if(process.platform!=='win32')await fs.chmod(path.join(root,'other.ts'),0o744);
   let multiRename=false;
   const uri=pathToFileURL(path.join(root,'test.ts')).href;
+  const altUri=uri.replace(/^file:\/\/\/([A-Za-z]):\//,(_,d)=>`file:///${d.toLowerCase()}%3A/`).replace(/\/test\.ts$/,'/%74est.ts');
+  let customRenameResponse=null;
   const client={
     ready:true,open:()=>{},
     request:async(method)=>method==='textDocument/formatting'?[{range:{start:{line:0,character:0},end:{line:0,character:15}},newText:'const fixed=1;'}]:
-      method==='textDocument/rename'?(multiRename?{changes:{
+      method==='textDocument/rename'?(customRenameResponse??(multiRename?{changes:{
         [uri]:[{range:{start:{line:0,character:6},end:{line:0,character:11}},newText:'renamed'}],
         [pathToFileURL(path.join(root,'other.ts')).href]:[{range:{start:{line:0,character:13},end:{line:0,character:18}},newText:'renamed'}]
-      }}:{changes:{[uri]:[{range:{start:{line:0,character:6},end:{line:0,character:12}},newText:'updated'}]}}):
+      }}:{changes:{[uri]:[{range:{start:{line:0,character:6},end:{line:0,character:12}},newText:'updated'}]}})):
         method==='textDocument/prepareTypeHierarchy'?[]:[]
   };
   const fake={lsp:new Map([['typescript',client]]),lspStart:async()=>({ready:true})};
@@ -65,6 +67,29 @@ try {
   if(process.platform!=='win32')assert.equal((await fs.stat(path.join(root,'other.ts'))).mode&0o777,0o744,'Preserve source file mode when applying LSP edits');
   const lookup=await tools.call('find_implementations',{file:'test.ts',language:'typescript',line:1,column:1});
   assert.equal(lookup.isError,false);
+
+  // Encoded / Windows lowercase-drive single-file URIs (`file:///c%3A/...`) must stay on single-file SHA-checked apply,
+  // never misclassified into multi-file `review_required`, while still requiring review when targeting another file.
+  const preChangesSha=createHash('sha256').update(await fs.readFile(path.join(root,'test.ts'),'utf8')).digest('hex');
+  customRenameResponse={changes:{[altUri]:[{range:{start:{line:0,character:6},end:{line:0,character:13}},newText:'aliasOne'}]}};
+  assert.equal((await tools.call('rename_symbol',{file:'test.ts',language:'typescript',new_name:'aliasOne',apply:true,expected_sha256:'0'.repeat(64)})).isError,true);
+  const altChanges=await tools.call('rename_symbol',{file:'test.ts',language:'typescript',new_name:'aliasOne',apply:true,expected_sha256:preChangesSha});
+  assert.equal(altChanges.isError,false,JSON.stringify(altChanges));
+  assert.equal(await fs.readFile(path.join(root,'test.ts'),'utf8'),'const aliasOne=1;\n');
+
+  const preDocSha=createHash('sha256').update(await fs.readFile(path.join(root,'test.ts'),'utf8')).digest('hex');
+  customRenameResponse={documentChanges:[{textDocument:{uri:altUri},edits:[{range:{start:{line:0,character:6},end:{line:0,character:14}},newText:'aliasTwo'}]}]};
+  const altDoc=await tools.call('rename_symbol',{file:'test.ts',language:'typescript',new_name:'aliasTwo',apply:true,expected_sha256:preDocSha});
+  assert.equal(altDoc.isError,false,JSON.stringify(altDoc));
+  assert.equal(await fs.readFile(path.join(root,'test.ts'),'utf8'),'const aliasTwo=1;\n');
+
+  // Single edit returned for a *different* file inside workspace still requires multi-file review, not silent target write.
+  customRenameResponse={changes:{[pathToFileURL(path.join(root,'other.ts')).href]:[{range:{start:{line:0,character:13},end:{line:0,character:20}},newText:'tampered'}]}};
+  const otherTarget=await tools.call('rename_symbol',{file:'test.ts',language:'typescript',new_name:'tampered',apply:true,expected_sha256:altDoc.structuredContent.afterSha256});
+  assert.equal(otherTarget.isError,true);
+  assert.match(otherTarget.content?.[0]?.text || '',/review_required/);
+
+  customRenameResponse=null;
   await tools.close();
   console.log('PASS LSP semantic tools: preview, permissions, SHA guard, actual single-file write and read-only navigation');
 }finally{await fs.rm(root,{recursive:true,force:true,maxRetries:3});}
