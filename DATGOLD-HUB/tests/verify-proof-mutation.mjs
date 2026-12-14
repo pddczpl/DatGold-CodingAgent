@@ -171,8 +171,9 @@ async function verifyMutatedStale(manager, name, mutatorStep) {
     .map((entry) => entry.record.scanMs);
 }
 
+let manager = null;
 try {
-  const manager = await createHub(path.join(root, 'hub-data'));
+  manager = await createHub(path.join(root, 'hub-data'));
   const scanSamples = [];
 
   // ---- Part 1: 9 unconditional mutation paths
@@ -264,30 +265,35 @@ try {
     fixtureGit(tsRepo, ['commit', '-q', '-m', 'init ts']);
 
     const lspManager = await createHub(path.join(root, 'lsp-hub-data'), HUB_DIR);
-    lspManager.intelligence.bundleRoot = lspBundle;
-    let sampleSha = '';
-    const ran = await runSteps(lspManager, tsRepo, [
-      () => [tool('read_file', { path: 'sample.ts' })],
-      ({ last }) => {
-        sampleSha = last.structuredContent.sha256;
-        return [tool('run_command', { command: 'npm test', description: 'Run TS check before rename' })];
-      },
-      reviewDiff,
-      () => [tool('rename_symbol', { file: 'sample.ts', language: 'typescript', line: 1, column: 14, new_name: 'alphaRenamed', apply: true, expected_sha256: sampleSha })],
-      ({ last }) => {
-        check(last?.isError !== true, `lsp rename_symbol applied cleanly (${JSON.stringify(last).slice(0, 120)})`);
-        return [say('Renamed symbol after passing check.')];
-      },
-    ], { prompt: TS_GOAL });
+    try {
+      lspManager.intelligence.bundleRoot = lspBundle;
+      let sampleSha = '';
+      const ran = await runSteps(lspManager, tsRepo, [
+        () => [tool('read_file', { path: 'sample.ts' })],
+        ({ last }) => {
+          sampleSha = last.structuredContent.sha256;
+          return [tool('run_command', { command: 'npm test', description: 'Run TS check before rename' })];
+        },
+        reviewDiff,
+        () => [tool('rename_symbol', { file: 'sample.ts', language: 'typescript', line: 1, column: 14, new_name: 'alphaRenamed', apply: true, expected_sha256: sampleSha })],
+        ({ last }) => {
+          check(last?.isError !== true, `lsp rename_symbol applied cleanly (${JSON.stringify(last).slice(0, 120)})`);
+          return [say('Renamed symbol after passing check.')];
+        },
+      ], { prompt: TS_GOAL });
 
-    const tsContent = await fs.readFile(path.join(tsRepo, 'sample.ts'), 'utf8');
-    check(tsContent.includes('alphaRenamed'), 'lsp rename_symbol rewrote sample.ts');
-    check(ran.view.receiptFreshness.stale >= 1, 'lsp rename_symbol marked verify receipt stale');
-    check(ran.view.progress.verifiedChecks.length === 0, 'lsp rename_symbol left zero fresh checks');
-    const verifyReceipt = ran.task.progress.receipts.find((r) => r.kind === 'verify');
-    const refusal = await receiptProblem({ hubDir: lspManager.hubDirectory, taskId: ran.task.id, receipt: verifyReceipt });
-    check(refusal?.code === ACCEPT_CODES.stale, `lsp rename_symbol refused stale receipt (${refusal?.code})`);
-    console.log('  ok  mutation "rename_symbol (real LSP)" -> check receipt invalidated (receipt_stale)');
+      const tsContent = await fs.readFile(path.join(tsRepo, 'sample.ts'), 'utf8');
+      check(tsContent.includes('alphaRenamed'), 'lsp rename_symbol rewrote sample.ts');
+      check(ran.view.receiptFreshness.stale >= 1, 'lsp rename_symbol marked verify receipt stale');
+      check(ran.view.progress.verifiedChecks.length === 0, 'lsp rename_symbol left zero fresh checks');
+      const verifyReceipt = ran.task.progress.receipts.find((r) => r.kind === 'verify');
+      const refusal = await receiptProblem({ hubDir: lspManager.hubDirectory, taskId: ran.task.id, receipt: verifyReceipt });
+      check(refusal?.code === ACCEPT_CODES.stale, `lsp rename_symbol refused stale receipt (${refusal?.code})`);
+      console.log('  ok  mutation "rename_symbol (real LSP)" -> check receipt invalidated (receipt_stale)');
+    } finally {
+      lspManager.intelligence?.close?.();
+      await lspManager.shutdown?.().catch(() => {});
+    }
   }
 
   // ---- Part 2: 8,000-file repository performance & scan overhead budgets
@@ -361,5 +367,7 @@ try {
 
   console.log(`PASS: ${checks} checks - Proof-of-Done mutation probe (${budget.mutatorsTested} mutators + 2 controls, zero stale PASS) & 8k scan budgets`);
 } finally {
+  manager?.intelligence?.close?.();
+  await manager?.shutdown?.().catch(() => {});
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
 }
