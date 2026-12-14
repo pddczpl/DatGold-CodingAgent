@@ -40,13 +40,14 @@ const { TICKET_LIMIT, TICKET_TTL_MS, attachToRunningHub } = await import(pathToF
 const UPDATE = await import(pathToFileURL(path.join(HUB, 'lib', 'update-check.mjs')).href);
 const { DOWNLOAD } = await import(pathToFileURL(path.join(HUB, 'lib', 'update-download.mjs')).href);
 const { MAX_KEYS, SIGNATURE_ASSET, SIGNATURE_LIMITS } = await import(pathToFileURL(path.join(HUB, 'lib', 'release-signature.mjs')).href);
+const { MCP_CLIENT_VERSION } = await import(pathToFileURL(path.join(HUB, 'lib', 'mcp', 'sdk.mjs')).href);
 
 let checks = 0;
 const ok = (label) => { checks += 1; console.log(`  ok - ${label}`); };
 const read = (root, name) => readFileSync(path.join(root, name), 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n');
 
 /** Problems found in the documents under `docsRoot`, with the code and tests taken from `codeRoot`. */
-export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED }) {
+export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION }) {
   const problems = [];
   const fail = (message) => problems.push(message);
   const model = read(docsRoot, 'docs/THREAT-MODEL.md');
@@ -86,13 +87,19 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_U
     const candidates = [name, `DATGOLD-HUB/tests/${name}`, `DATGOLD-HUB/${name}`].map((candidate) => path.join(codeRoot, candidate));
     if (!candidates.some((candidate) => existsSync(candidate))) fail(`the test ${name} does not exist`);
   }
-  for (const match of model.matchAll(/^\| ((?:H|O|R|K|S|P|M|U|E|G)\d+) \|(.*)\|$/gm)) {
+  const threatIds = new Map();
+  for (const match of model.matchAll(/^\| ((?:H|O|R|K|S|P|M|U|E|G|L)\d+) \|(.*)\|$/gm)) {
+    threatIds.set(match[1], (threatIds.get(match[1]) ?? 0) + 1);
     const cells = match[2].split(' | ');
     const testCell = cells[cells.length - 2] ?? '';
     if (!/`[^`]*(?:verify-|\.spec\.|smoke|run\.mjs)[^`]*`|not tested/i.test(testCell)) fail(`${match[1]}: the Test column names no test and does not say "not tested"`);
     const limitCell = cells[cells.length - 1] ?? '';
     if (limitCell.trim().length < 4) fail(`${match[1]}: the Limit column is empty`);
   }
+  for (const [id, count] of threatIds) if (count > 1) fail(`threat row ${id} appears ${count} times (must be unique)`);
+  const rrIds = new Map();
+  for (const match of model.matchAll(/^\| (RR-\d+) \|/gm)) rrIds.set(match[1], (rrIds.get(match[1]) ?? 0) + 1);
+  for (const [id, count] of rrIds) if (count > 1) fail(`residual risk ${id} appears ${count} times (must be unique)`);
 
   // 3. numbers and routes equal the code -------------------------------------------------------------------------------------------------
   const runner = readFileSync(path.join(codeRoot, 'DATGOLD-HUB/lib/browser-runner.mjs'), 'utf8');
@@ -197,6 +204,30 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_U
     if (!/Surface 8/.test(security8)) fail('SECURITY.md (Update notice) does not point at Surface 8 of the threat model');
     if (!/update check of Surface 8/.test(model.slice(model.indexOf('## Surface 7'), model.indexOf('## Surface 8')))) fail('Surface 7 still says that nothing but the owner\'s button makes the Hub ask: it does not name the update check of Surface 8');
     if (/models\.dev, or any host, without the owner asking/.test(model)) fail('M1 still says "or any host": the update check of Surface 8 is a second request the Hub can make');
+  }
+
+  // 3c. Surface 10 (sec-3): external MCP client hardening & vendored SDK pin match code ------------------------------------------------
+  {
+    const start = model.indexOf('## Surface 10');
+    const end = model.indexOf('\n## ', start + 1);
+    const surface10 = start < 0 ? '' : model.slice(start, end < 0 ? undefined : end);
+    if (!surface10) fail('docs/THREAT-MODEL.md has no Surface 10 (external MCP client)');
+    const mcpVersion = constants.MCP_CLIENT_VERSION ?? MCP_CLIENT_VERSION;
+    for (const [needle, what] of [
+      [`(\`${mcpVersion}\`)`, `MCP_CLIENT_VERSION (${mcpVersion})`],
+      ['`scrubEnv`', 'stdio env scrubbing (`scrubEnv`)'],
+      ['`npm ci --ignore-scripts`', 'pinned runtime install (`npm ci --ignore-scripts`)'],
+      ['`mcp_runtime_missing`', 'graceful missing runtime code (`mcp_runtime_missing`)'],
+      ['`mcp_runtime_invalid`', 'invalid runtime refusal code (`mcp_runtime_invalid`)'],
+      ['[C146]', 'code reference [C146]'],
+      ['[C147]', 'code reference [C147]'],
+      ['[C148]', 'code reference [C148]'],
+    ]) {
+      if (!surface10.includes(needle)) fail(`Surface 10 does not state ${what}: ${needle}`);
+    }
+    for (const id of ['G17', 'G18', 'G19']) {
+      if (!new RegExp(`^\\| ${id} \\|`, 'm').test(surface10)) fail(`Surface 10 is missing threat row ${id}`);
+    }
   }
 
   // 4. the documents agree -------------------------------------------------------------------------------------------------------------
@@ -430,6 +461,10 @@ try {
     ['HUB-AUTH.md saying again that the scripts do not look the listener up', 'docs/HUB-AUTH.md', (text) => text.replace('and first ask `Get-NetTCPConnection`', '**They do not yet look up which process listens on the port** and first ask `Get-NetTCPConnection`'), /docs\/HUB-AUTH\.md still says that the PowerShell helper scripts do not look up/],
     ['the SECURITY.md sentence on the scripts weakened', 'SECURITY.md', (text) => text.replace('presents the secret only to the process that listens on the port and is the one the file names, and sends nothing otherwise', 'presents the secret, and sends nothing otherwise'), /SECURITY\.md does not say that the PowerShell helper scripts present the secret only/],
     ['a script no longer named in the threat model', model, (text) => text.replaceAll('Test-Gateway-ViaHub.ps1', 'the gateway script'), /docs\/THREAT-MODEL\.md does not name Test-Gateway-ViaHub\.ps1/],
+    ['a duplicate threat row id in Surface 10', model, (text) => text.replace('| G16 |', '| G13 |'), /threat row G13 appears 2 times/],
+    ['a duplicate residual risk id', model, (text) => text.replace('| RR-47 |', '| RR-46 |'), /residual risk RR-46 appears 2 times/],
+    ['a wrong MCP_CLIENT_VERSION in Surface 10', model, (text) => text.replaceAll(`(\`${MCP_CLIENT_VERSION}\`)`, '(`0.0.0`)'), /Surface 10 does not state MCP_CLIENT_VERSION/],
+    ['C146 removed from Surface 10', model, (text) => text.replaceAll('[C146]', ''), /C146 is in the code reference table but no text cites it/],
   ];
   for (const [label, name, change, expected] of mutations) {
     const restore = mutate(name, change);
@@ -437,9 +472,11 @@ try {
     restore();
     assert.ok(found.some((problem) => expected.test(problem)), `defect "${label}" was not reported; problems: ${JSON.stringify(found)}`);
   }
-  const flipped = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: 'on' });
+  const flipped = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: 'on', MCP_CLIENT_VERSION });
   assert.ok(flipped.some((problem) => /WHEN_UNANSWERED is not "ask"/.test(problem)), `a constant flipped to "on" must be reported: ${JSON.stringify(flipped)}`);
-  ok(`${mutations.length} seeded defects in a temporary copy of the documents are each reported, and so is the constant of the update notice flipped to "on" while the documents still say "ask"`);
+  const flippedMcp = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION: '9.9.9' });
+  assert.ok(flippedMcp.some((problem) => /Surface 10 does not state MCP_CLIENT_VERSION/.test(problem)), `an altered MCP_CLIENT_VERSION must be reported: ${JSON.stringify(flippedMcp)}`);
+  ok(`${mutations.length} seeded defects in a temporary copy of the documents are each reported, and so are flipped update/MCP constants`);
   assert.deepEqual(checkThreatModel(scratch), [], 'removing the defects must make the copy clean again');
   ok('the temporary copy is clean again once the defects are removed');
 } finally {
