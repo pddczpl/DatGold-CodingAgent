@@ -41,13 +41,20 @@ const UPDATE = await import(pathToFileURL(path.join(HUB, 'lib', 'update-check.mj
 const { DOWNLOAD } = await import(pathToFileURL(path.join(HUB, 'lib', 'update-download.mjs')).href);
 const { MAX_KEYS, SIGNATURE_ASSET, SIGNATURE_LIMITS } = await import(pathToFileURL(path.join(HUB, 'lib', 'release-signature.mjs')).href);
 const { MCP_CLIENT_VERSION } = await import(pathToFileURL(path.join(HUB, 'lib', 'mcp', 'sdk.mjs')).href);
+const { LIMITS: MCP_SANITIZE_LIMITS } = await import(pathToFileURL(path.join(HUB, 'lib', 'mcp', 'sanitize.mjs')).href);
+const { RESULT_LIMITS: MCP_RESULT_LIMITS } = await import(pathToFileURL(path.join(HUB, 'lib', 'mcp', 'result-limits.mjs')).href);
 
 let checks = 0;
 const ok = (label) => { checks += 1; console.log(`  ok - ${label}`); };
 const read = (root, name) => readFileSync(path.join(root, name), 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n');
 
 /** Problems found in the documents under `docsRoot`, with the code and tests taken from `codeRoot`. */
-export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION }) {
+export function checkThreatModel(docsRoot, codeRoot = REPO, constants = {
+  WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED,
+  MCP_CLIENT_VERSION,
+  MCP_SANITIZE_LIMITS,
+  MCP_RESULT_LIMITS,
+}) {
   const problems = [];
   const fail = (message) => problems.push(message);
   const model = read(docsRoot, 'docs/THREAT-MODEL.md');
@@ -206,27 +213,94 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = { WHEN_U
     if (/models\.dev, or any host, without the owner asking/.test(model)) fail('M1 still says "or any host": the update check of Surface 8 is a second request the Hub can make');
   }
 
-  // 3c. Surface 10 (sec-3): external MCP client hardening & vendored SDK pin match code ------------------------------------------------
+  // 3c. Surface 10 (sec-3) and Residual risks: enforce limits, env scrubbing, SDK pin, and RR-47/RR-48 row by row ------------
   {
-    const start = model.indexOf('## Surface 10');
-    const end = model.indexOf('\n## ', start + 1);
-    const surface10 = start < 0 ? '' : model.slice(start, end < 0 ? undefined : end);
+    const section = (heading) => {
+      const start = model.indexOf(heading);
+      if (start < 0) return '';
+      const end = model.indexOf('\n## ', start + 1);
+      return model.slice(start, end < 0 ? undefined : end);
+    };
+    const rowOf = (text, id) => text.match(new RegExp(`^\\| ${id} \\|.*\\|$`, 'm'))?.[0] ?? '';
+
+    const surface10 = section('## Surface 10');
     if (!surface10) fail('docs/THREAT-MODEL.md has no Surface 10 (external MCP client)');
+
     const mcpVersion = constants.MCP_CLIENT_VERSION ?? MCP_CLIENT_VERSION;
-    for (const [needle, what] of [
-      [`(\`${mcpVersion}\`)`, `MCP_CLIENT_VERSION (${mcpVersion})`],
-      ['`scrubEnv`', 'stdio env scrubbing (`scrubEnv`)'],
-      ['`npm ci --ignore-scripts`', 'pinned runtime install (`npm ci --ignore-scripts`)'],
-      ['`mcp_runtime_missing`', 'graceful missing runtime code (`mcp_runtime_missing`)'],
-      ['`mcp_runtime_invalid`', 'invalid runtime refusal code (`mcp_runtime_invalid`)'],
-      ['[C146]', 'code reference [C146]'],
-      ['[C147]', 'code reference [C147]'],
-      ['[C148]', 'code reference [C148]'],
-    ]) {
-      if (!surface10.includes(needle)) fail(`Surface 10 does not state ${what}: ${needle}`);
+    const sanitizeLimits = constants.MCP_SANITIZE_LIMITS ?? MCP_SANITIZE_LIMITS;
+    const resultLimits = constants.MCP_RESULT_LIMITS ?? MCP_RESULT_LIMITS;
+    const sanitizeKB = `${sanitizeLimits.textMaxBytes / 1024} KB`;
+    const resultMiB = `${resultLimits.maxReadBytes / (1024 * 1024)} MiB`;
+
+    const g17 = rowOf(surface10, 'G17');
+    if (!g17) fail('Surface 10 is missing threat row G17');
+    else {
+      for (const [needle, what] of [
+        [sanitizeKB, `description cap (${sanitizeKB})`],
+        [`1-${sanitizeLimits.nameMaxLength}`, `tool name length limit (1-${sanitizeLimits.nameMaxLength})`],
+        [resultMiB, `result ceiling (${resultMiB})`],
+        ['RR-47', 'residual risk RR-47'],
+        ['[C110]', 'code reference [C110]'],
+        ['[C113]', 'code reference [C113]'],
+        ['[C115]', 'code reference [C115]'],
+      ]) {
+        if (!g17.includes(needle)) fail(`G17 does not state ${what}: ${needle}`);
+      }
     }
-    for (const id of ['G17', 'G18', 'G19']) {
-      if (!new RegExp(`^\\| ${id} \\|`, 'm').test(surface10)) fail(`Surface 10 is missing threat row ${id}`);
+
+    const g18 = rowOf(surface10, 'G18');
+    if (!g18) fail('Surface 10 is missing threat row G18');
+    else {
+      for (const [needle, what] of [
+        ['`#childEnvironment`', 'stdio environment builder (`#childEnvironment`)'],
+        ['`scrubEnv`', 'stdio env scrubbing (`scrubEnv`)'],
+        ['`mustBeSecret`', 'credential storage guard (`mustBeSecret`)'],
+        ['[C146]', 'code reference [C146]'],
+        ['[C147]', 'code reference [C147]'],
+      ]) {
+        if (!g18.includes(needle)) fail(`G18 does not state ${what}: ${needle}`);
+      }
+    }
+
+    const g19 = rowOf(surface10, 'G19');
+    if (!g19) fail('Surface 10 is missing threat row G19');
+    else {
+      for (const [needle, what] of [
+        [`(\`${mcpVersion}\`)`, `MCP_CLIENT_VERSION (${mcpVersion})`],
+        ['`npm ci --ignore-scripts`', 'pinned runtime install (`npm ci --ignore-scripts`)'],
+        ['`mcp_runtime_missing`', 'graceful missing runtime code (`mcp_runtime_missing`)'],
+        ['`mcp_runtime_invalid`', 'invalid runtime refusal code (`mcp_runtime_invalid`)'],
+        ['[C148]', 'code reference [C148]'],
+        ['RR-48', 'residual risk RR-48'],
+      ]) {
+        if (!g19.includes(needle)) fail(`G19 does not state ${what}: ${needle}`);
+      }
+    }
+
+    const residual = section('## Residual risks');
+    if (!residual) fail('docs/THREAT-MODEL.md has no Residual risks section');
+    const rr47 = rowOf(residual, 'RR-47');
+    if (!rr47) fail('Residual risks is missing residual risk RR-47');
+    else {
+      for (const [needle, what] of [
+        ['G17', 'threat row G17'],
+        [sanitizeKB, `description cap (${sanitizeKB})`],
+        [resultMiB, `result ceiling (${resultMiB})`],
+      ]) {
+        if (!rr47.includes(needle)) fail(`RR-47 does not state ${what}: ${needle}`);
+      }
+    }
+    const rr48 = rowOf(residual, 'RR-48');
+    if (!rr48) fail('Residual risks is missing residual risk RR-48');
+    else {
+      for (const [needle, what] of [
+        ['G19', 'threat row G19'],
+        ['`MCP_CLIENT_VERSION`', 'pinned client version constant (`MCP_CLIENT_VERSION`)'],
+        ['`npm ci --ignore-scripts`', 'pinned runtime install (`npm ci --ignore-scripts`)'],
+        ['[C148]', 'code reference [C148]'],
+      ]) {
+        if (!rr48.includes(needle)) fail(`RR-48 does not state ${what}: ${needle}`);
+      }
     }
   }
 
@@ -463,7 +537,10 @@ try {
     ['a script no longer named in the threat model', model, (text) => text.replaceAll('Test-Gateway-ViaHub.ps1', 'the gateway script'), /docs\/THREAT-MODEL\.md does not name Test-Gateway-ViaHub\.ps1/],
     ['a duplicate threat row id in Surface 10', model, (text) => text.replace('| G16 |', '| G13 |'), /threat row G13 appears 2 times/],
     ['a duplicate residual risk id', model, (text) => text.replace('| RR-47 |', '| RR-46 |'), /residual risk RR-46 appears 2 times/],
-    ['a wrong MCP_CLIENT_VERSION in Surface 10', model, (text) => text.replaceAll(`(\`${MCP_CLIENT_VERSION}\`)`, '(`0.0.0`)'), /Surface 10 does not state MCP_CLIENT_VERSION/],
+    ['G17 result ceiling altered (8 MiB -> 64 MiB)', model, (text) => text.replace(/^(\| G17 \|[^\r\n]*?)8 MiB([^\r\n]*\|\r?$)/m, '$164 MiB$2'), /G17 does not state result ceiling \(8 MiB\)/],
+    ['G19 wrong MCP_CLIENT_VERSION while right version appears in G18', model, (text) => text.replace(/^(\| G18 \|[^\r\n]*)\|(\r?$)/m, `$1 (\`${MCP_CLIENT_VERSION}\`) |$2`).replace(/^\| G19 \|[^\r\n]*\|\r?$/m, (row) => row.replace(`(\`${MCP_CLIENT_VERSION}\`)`, '(`0.0.0`)')), /G19 does not state MCP_CLIENT_VERSION/],
+    ['RR-47 removed from Residual risks', model, (text) => text.replace(/^\| RR-47 \|[^\r\n]*\r?\n/m, ''), /missing residual risk RR-47/],
+    ['RR-48 removed from Residual risks', model, (text) => text.replace(/^\| RR-48 \|[^\r\n]*\r?\n/m, ''), /missing residual risk RR-48/],
     ['C146 removed from Surface 10', model, (text) => text.replaceAll('[C146]', ''), /C146 is in the code reference table but no text cites it/],
   ];
   for (const [label, name, change, expected] of mutations) {
@@ -472,11 +549,22 @@ try {
     restore();
     assert.ok(found.some((problem) => expected.test(problem)), `defect "${label}" was not reported; problems: ${JSON.stringify(found)}`);
   }
-  const flipped = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: 'on', MCP_CLIENT_VERSION });
+  {
+    const restore = mutate(model, (text) => text.replace(/^\| RR-47 \|[^\r\n]*\r?\n/m, '').replace(/^\| RR-48 \|[^\r\n]*\r?\n/m, ''));
+    const foundBoth = checkThreatModel(scratch);
+    restore();
+    assert.ok(
+      foundBoth.some((p) => /missing residual risk RR-47/.test(p)) && foundBoth.some((p) => /missing residual risk RR-48/.test(p)),
+      `removing both RR-47 and RR-48 must report both; problems: ${JSON.stringify(foundBoth)}`
+    );
+  }
+  const flipped = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: 'on', MCP_CLIENT_VERSION, MCP_SANITIZE_LIMITS, MCP_RESULT_LIMITS });
   assert.ok(flipped.some((problem) => /WHEN_UNANSWERED is not "ask"/.test(problem)), `a constant flipped to "on" must be reported: ${JSON.stringify(flipped)}`);
-  const flippedMcp = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION: '9.9.9' });
-  assert.ok(flippedMcp.some((problem) => /Surface 10 does not state MCP_CLIENT_VERSION/.test(problem)), `an altered MCP_CLIENT_VERSION must be reported: ${JSON.stringify(flippedMcp)}`);
-  ok(`${mutations.length} seeded defects in a temporary copy of the documents are each reported, and so are flipped update/MCP constants`);
+  const flippedMcp = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION: '9.9.9', MCP_SANITIZE_LIMITS, MCP_RESULT_LIMITS });
+  assert.ok(flippedMcp.some((problem) => /G19 does not state MCP_CLIENT_VERSION/.test(problem)), `an altered MCP_CLIENT_VERSION must be reported: ${JSON.stringify(flippedMcp)}`);
+  const flippedLimit = checkThreatModel(scratch, REPO, { WHEN_UNANSWERED: UPDATE.WHEN_UNANSWERED, MCP_CLIENT_VERSION, MCP_SANITIZE_LIMITS, MCP_RESULT_LIMITS: { ...MCP_RESULT_LIMITS, maxReadBytes: 64 * 1024 * 1024 } });
+  assert.ok(flippedLimit.some((problem) => /G17 does not state result ceiling \(64 MiB\)/.test(problem)), `an altered maxReadBytes must be reported: ${JSON.stringify(flippedLimit)}`);
+  ok(`${mutations.length + 1} seeded defects in a temporary copy of the documents are each reported, and so are flipped update/MCP constants`);
   assert.deepEqual(checkThreatModel(scratch), [], 'removing the defects must make the copy clean again');
   ok('the temporary copy is clean again once the defects are removed');
 } finally {
