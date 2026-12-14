@@ -222,6 +222,8 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = {
       return model.slice(start, end < 0 ? undefined : end);
     };
     const rowOf = (text, id) => text.match(new RegExp(`^\\| ${id} \\|.*\\|$`, 'm'))?.[0] ?? '';
+    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hasWholeValue = (row, value) => new RegExp(`(?<![\\d.])${escapeRe(value)}(?!\\d)`).test(row);
 
     const surface10 = section('## Surface 10');
     if (!surface10) fail('docs/THREAT-MODEL.md has no Surface 10 (external MCP client)');
@@ -235,16 +237,17 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = {
     const g17 = rowOf(surface10, 'G17');
     if (!g17) fail('Surface 10 is missing threat row G17');
     else {
-      for (const [needle, what] of [
-        [sanitizeKB, `description cap (${sanitizeKB})`],
-        [`1-${sanitizeLimits.nameMaxLength}`, `tool name length limit (1-${sanitizeLimits.nameMaxLength})`],
-        [resultMiB, `result ceiling (${resultMiB})`],
-        ['RR-47', 'residual risk RR-47'],
-        ['[C110]', 'code reference [C110]'],
-        ['[C113]', 'code reference [C113]'],
-        ['[C115]', 'code reference [C115]'],
+      for (const [needle, what, whole] of [
+        [sanitizeKB, `description cap (${sanitizeKB})`, true],
+        [`1-${sanitizeLimits.nameMaxLength}`, `tool name length limit (1-${sanitizeLimits.nameMaxLength})`, true],
+        [resultMiB, `result ceiling (${resultMiB})`, true],
+        ['RR-47', 'residual risk RR-47', false],
+        ['[C110]', 'code reference [C110]', false],
+        ['[C113]', 'code reference [C113]', false],
+        ['[C115]', 'code reference [C115]', false],
       ]) {
-        if (!g17.includes(needle)) fail(`G17 does not state ${what}: ${needle}`);
+        const okMatch = whole ? hasWholeValue(g17, needle) : g17.includes(needle);
+        if (!okMatch) fail(`G17 does not state ${what}: ${needle}`);
       }
     }
 
@@ -282,12 +285,13 @@ export function checkThreatModel(docsRoot, codeRoot = REPO, constants = {
     const rr47 = rowOf(residual, 'RR-47');
     if (!rr47) fail('Residual risks is missing residual risk RR-47');
     else {
-      for (const [needle, what] of [
-        ['G17', 'threat row G17'],
-        [sanitizeKB, `description cap (${sanitizeKB})`],
-        [resultMiB, `result ceiling (${resultMiB})`],
+      for (const [needle, what, whole] of [
+        ['G17', 'threat row G17', false],
+        [sanitizeKB, `description cap (${sanitizeKB})`, true],
+        [resultMiB, `result ceiling (${resultMiB})`, true],
       ]) {
-        if (!rr47.includes(needle)) fail(`RR-47 does not state ${what}: ${needle}`);
+        const okMatch = whole ? hasWholeValue(rr47, needle) : rr47.includes(needle);
+        if (!okMatch) fail(`RR-47 does not state ${what}: ${needle}`);
       }
     }
     const rr48 = rowOf(residual, 'RR-48');
@@ -538,8 +542,11 @@ try {
     ['a duplicate threat row id in Surface 10', model, (text) => text.replace('| G16 |', '| G13 |'), /threat row G13 appears 2 times/],
     ['a duplicate residual risk id', model, (text) => text.replace('| RR-47 |', '| RR-46 |'), /residual risk RR-46 appears 2 times/],
     ['G17 result ceiling altered (8 MiB -> 64 MiB)', model, (text) => text.replace(/^(\| G17 \|[^\r\n]*?)8 MiB([^\r\n]*\|\r?$)/m, '$164 MiB$2'), /G17 does not state result ceiling \(8 MiB\)/],
+    ['G17 result ceiling altered (8 MiB -> 18 MiB)', model, (text) => text.replace(/^(\| G17 \|[^\r\n]*?)8 MiB([^\r\n]*\|\r?$)/m, '$118 MiB$2'), /G17 does not state result ceiling \(8 MiB\)/],
+    ['G17 description cap altered (2 KB -> 12 KB)', model, (text) => text.replace(/^(\| G17 \|[^\r\n]*?)2 KB([^\r\n]*\|\r?$)/m, '$112 KB$2'), /G17 does not state description cap \(2 KB\)/],
     ['G19 wrong MCP_CLIENT_VERSION while right version appears in G18', model, (text) => text.replace(/^(\| G18 \|[^\r\n]*)\|(\r?$)/m, `$1 (\`${MCP_CLIENT_VERSION}\`) |$2`).replace(/^\| G19 \|[^\r\n]*\|\r?$/m, (row) => row.replace(`(\`${MCP_CLIENT_VERSION}\`)`, '(`0.0.0`)')), /G19 does not state MCP_CLIENT_VERSION/],
     ['RR-47 removed from Residual risks', model, (text) => text.replace(/^\| RR-47 \|[^\r\n]*\r?\n/m, ''), /missing residual risk RR-47/],
+    ['RR-47 result ceiling altered (8 MiB -> 18 MiB)', model, (text) => text.replace(/^(\| RR-47 \|[^\r\n]*?)8 MiB([^\r\n]*\|\r?$)/m, '$118 MiB$2'), /RR-47 does not state result ceiling \(8 MiB\)/],
     ['RR-48 removed from Residual risks', model, (text) => text.replace(/^\| RR-48 \|[^\r\n]*\r?\n/m, ''), /missing residual risk RR-48/],
     ['C146 removed from Surface 10', model, (text) => text.replaceAll('[C146]', ''), /C146 is in the code reference table but no text cites it/],
   ];
