@@ -129,3 +129,4 @@ rest are, or that the Hub does not know the tree; the acceptance panel says how 
   model is not asked to do anything about a change it did not see.
 - No snapshot is taken at accept time: a change made after the run ended is seen at the next run.
 - The Browser Companion and the MCP host do not keep agent receipts; their calls are in the ledger only.
+- Post-check mutations across file batch, move/delete, Git branch/merge, shell scripts, and staged-LSP refactoring (`rename_symbol` in `windows-installer` CI) plus 8,000-file tree scan budgets (`PROOF_MUTATION_BUDGET`) are exercised by `tests/verify-proof-mutation.mjs` (P4, pod-19).
