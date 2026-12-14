@@ -320,6 +320,14 @@ jobs:
           set -euo pipefail
           export CHATMCP_LSP_NODE_MODULES="$RUNNER_TEMP/chatmcp-intelligence-runtime/runtimes/lsp/node_modules"
           node DATGOLD-HUB/tests/verify-lsp-tier.mjs
+      - name: Mutation probe with staged TypeScript LSP (rename_symbol) and 8k scan budgets
+        shell: bash
+        env:
+          CHATMCP_REQUIRE_REAL_LSP: '1'
+        run: |
+          set -euo pipefail
+          export CHATMCP_LSP_NODE_MODULES="$RUNNER_TEMP/chatmcp-intelligence-runtime/runtimes/lsp/node_modules"
+          node DATGOLD-HUB/tests/verify-proof-mutation.mjs
       - name: Build fresh UI and Windows installer
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Installer.ps1
